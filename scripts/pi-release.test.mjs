@@ -145,3 +145,46 @@ test('main stops with a plain message, and exit 1, when no release commit is giv
   }
   assert.match(lines.join(''), /STOPPED: FAIRY_RELEASE_TO_SHA is not set/)
 })
+
+test('the Pi-side Python backup copies a live WAL database whole, and counts it as the Node counter does', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { mkdtempSync, existsSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const path = (await import('node:path')).default
+  const { COUNT_JS, COUNT_PY, BACKUP_PY } = await import('./pi-release.mjs')
+  const server = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'server')
+  const dir = mkdtempSync(path.join(tmpdir(), 'pi-backup-test-'))
+  const live = path.join(dir, 'live.sqlite')
+  const copy = path.join(dir, 'copy.sqlite')
+  // A WAL database still open by its writer, with rows only in the WAL: what
+  // the Pi's running app leaves for the snapshot to read.
+  const writer = spawnSync('node', ['-e', `
+    const Database = require('better-sqlite3')
+    const db = new Database(process.argv[1])
+    db.pragma('journal_mode = WAL')
+    db.pragma('wal_autocheckpoint = 0')
+    db.exec('CREATE TABLE rooms (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE "odd ""name""" (x)')
+    const add = db.prepare('INSERT INTO rooms (name) VALUES (?)')
+    for (let i = 0; i < 250; i++) add.run('room ' + i)
+    db.exec('INSERT INTO "odd ""name""" VALUES (1), (2)')
+    require('node:child_process').execFileSync('python3', ['-c', process.argv[2], process.argv[1], process.argv[3]], { stdio: 'inherit' })
+    db.close()
+  `, live, BACKUP_PY, copy], { cwd: server, encoding: 'utf8' })
+  assert.equal(writer.status, 0, writer.stderr)
+  assert.ok(existsSync(copy))
+  const viaPy = JSON.parse(spawnSync('python3', ['-c', COUNT_PY, copy], { encoding: 'utf8' }).stdout)
+  const viaJs = JSON.parse(spawnSync('node', ['-e', COUNT_JS, copy], { cwd: server, encoding: 'utf8' }).stdout)
+  assert.deepEqual(viaPy, viaJs)
+  assert.deepEqual(viaPy.counts, { 'odd "name"': 2, rooms: 250 })
+  assert.deepEqual(viaPy.columns.rooms, ['id', 'name'])
+  // One plain file: reading it left no -wal or -shm beside it.
+  assert.ok(!existsSync(copy + '-wal') && !existsSync(copy + '-shm'))
+})
+
+test('the Python backup fails, and says so, when the database is missing', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { BACKUP_PY } = await import('./pi-release.mjs')
+  const r = spawnSync('python3', ['-c', BACKUP_PY, '/nonexistent/db.sqlite', '/tmp/never-written.sqlite'], { encoding: 'utf8' })
+  assert.notEqual(r.status, 0)
+  assert.match(r.stderr, /unable to open database/)
+})

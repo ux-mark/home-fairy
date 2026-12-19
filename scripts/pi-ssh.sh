@@ -81,10 +81,25 @@ local_sha() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum -- "$1"; else shasum -a 256 -- "$1"; fi \
     | awk '{print $1}'
 }
+# The Pi user's login shell is fish, which reads a remote command its own way.
+# So every remote step here is `bash -c '<script>' pi-ssh <paths>`: fish and
+# bash read that alike as long as the script holds no quote or backslash and
+# the paths are plain characters. Both are checked before anything is sent.
+plain_path() {
+  [[ "$1" =~ ^[A-Za-z0-9._/+-]+$ ]] \
+    || die "the path '$1' has characters this helper won't send to the Pi."
+}
+on_pi() {
+  local script="$1"
+  shift
+  case "$script" in *"'"* | *\\*) die "internal: a remote script holds a quote or a backslash." ;; esac
+  for p in "$@"; do plain_path "$p"; done
+  ssh "${SSH_OPTS[@]}" "$TARGET" "bash -c '$script' pi-ssh $*"
+}
 # sha256 of a file on the Pi. The login shell may print first; only a hash
 # line counts.
 remote_sha() {
-  ssh "${SSH_OPTS[@]}" "$TARGET" "sha256sum -- $(printf %q "$1")" < /dev/null 2> /dev/null \
+  on_pi 'sha256sum -- "$1"' "$1" < /dev/null 2> /dev/null \
     | grep -Eo '^[0-9a-f]{64}' | tail -n 1 || true
 }
 
@@ -104,31 +119,30 @@ case "$cmd" in
   put)
     [ $# -eq 2 ] || die "put needs <local> <remote>."
     [ -f "$1" ] || die "put: no file $1 here."
+    plain_path "$2"
     remote_part="$2.part.$$"
-    qpart="$(printf %q "$remote_part")"
     # The login shell's chatter goes to our stdout, which nobody reads here.
-    ssh "${SSH_OPTS[@]}" "$TARGET" "cat > $qpart" < "$1" > /dev/null \
+    on_pi 'cat > "$1"' "$remote_part" < "$1" > /dev/null \
       || die "put: couldn't write $remote_part on the Pi."
     want="$(local_sha "$1")"
     got="$(remote_sha "$remote_part")"
     if [ -z "$want" ] || [ "$want" != "$got" ]; then
-      ssh "${SSH_OPTS[@]}" "$TARGET" "rm -f -- $qpart" < /dev/null > /dev/null || true
+      on_pi 'rm -f -- "$1"' "$remote_part" < /dev/null > /dev/null || true
       die "put: the copy on the Pi doesn't match $1 (sha256 ${want:-none} here, ${got:-none} there). $2 is unchanged."
     fi
-    ssh "${SSH_OPTS[@]}" "$TARGET" "mv -f -- $qpart $(printf %q "$2")" < /dev/null > /dev/null \
+    on_pi 'mv -f -- "$1" "$2"' "$remote_part" "$2" < /dev/null > /dev/null \
       || die "put: couldn't move $remote_part into place as $2."
     ;;
   get)
     [ $# -eq 2 ] || die "get needs <remote> <local>."
-    qremote="$(printf %q "$1")"
+    plain_path "$1"
     marker="PI-SSH-BEGIN-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
     raw="$(mktemp "$2.raw.XXXXXX")"
     body="$(mktemp "$2.part.XXXXXX")"
     trap 'rm -f "$raw" "$body"; cleanup' EXIT
     # Whatever the login shell prints comes before the marker; the file
     # follows it, byte for byte.
-    ssh "${SSH_OPTS[@]}" "$TARGET" \
-      "test -f $qremote || { echo 'no such file' >&2; exit 4; }; printf '\\n%s\\n' $marker; exec cat -- $qremote" \
+    on_pi 'test -f "$1" || { echo no such file >&2; exit 4; }; echo; echo "$2"; exec cat -- "$1"' "$1" "$marker" \
       < /dev/null > "$raw" || die "get: couldn't read $1 on the Pi."
     at="$(grep -abo -m1 -- "$marker" "$raw" | head -n 1 | cut -d: -f1 || true)"
     [ -n "$at" ] || die "get: the Pi's answer for $1 had no start marker. Nothing was kept."

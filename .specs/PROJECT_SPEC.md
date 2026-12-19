@@ -218,6 +218,7 @@ Every device type has a dedicated detail route. Links to devices must use the co
 
 ## Pi Deployment
 - Repo location: ~/home-fairy
+- Login shell: fish (`~/.config/fish/config.fish`). Remote commands that need bash say `bash -s` or `bash -c`. The ssh-agent starts only in interactive sessions, so scripted ones print nothing extra.
 - Node: 24.22.3 or later, the floor the server's dependencies set (`engines` in `server/package.json`; `deploy-to-pi.sh` stops before installing on anything older). 26 matches the development container and the server's Node types.
 - Process manager: PM2 (ecosystem.config.cjs)
 - Database: ~/home-fairy/server/data/thefairies.sqlite
@@ -234,7 +235,7 @@ Every device type has a dedicated detail route. Links to devices must use the co
   - preflight: the run's key is present and for 192.168.10.201; dev is still the release; main only moves forward; the Pi answers; its Node meets the release's floor; the C++ toolchain is reported; no local edits or unknown commits on the Pi.
   - rollback_point: tags what the Pi runs (`release-before-…`) and prints the `deploy-to-pi.sh --ref` command that goes back to it.
   - promote: main fast-forwards to the release commit.
-  - snapshot: a consistent copy of the Pi's database (better-sqlite3 backup) in `~/home-fairy/server/data/backups/` (last 5 kept), copied down to the environment's release backups, with row counts.
+  - snapshot: a consistent copy of the Pi's database in `~/home-fairy/server/data/backups/` (last 5 kept), made and counted with Python's own `sqlite3`, never the app's better-sqlite3 (its native build may not load mid-release, e.g. after a Node upgrade). The copy is checked (`quick_check`) and saved as one plain file, then copied down to the environment's release backups, with row counts. A backup that fails stops the phase.
   - rehearse (data lane, when `server/src/db/index.ts` changes): the release commit's `initDb()` on a copy of the snapshot; schema changes and row counts before and after; stops if a table is lost or emptied.
   - deploy: `deploy-to-pi.sh --ref <sha>`: the Pi fetches from GitHub (the repo is public), moves `main` to the commit, then installs, builds and reloads PM2.
   - verify: the Pi runs the commit, the three PM2 apps are online, `/` serves (200) and the API answers (401 without a session), and no table from the snapshot is gone or emptied. In a check run (`FAIRY_RELEASE_MODE=check`, which Code Fairy runs, preflight and verify only, until this setup has completed a release) nothing is deployed, so verify takes one look at what is live: it needs `/` to answer 200, and reports the rest (the Pi's commit, PM2, the API) as not live yet.

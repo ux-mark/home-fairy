@@ -24,6 +24,7 @@ function world() {
   // and the target. FAKE_CORRUPT adds a byte to what `cat` sends.
   writeFileSync(path.join(bin, 'ssh'), `#!/bin/bash
 cmd="\${@: -1}"
+printf '%s\\n' "$cmd" >> "$FAKE_LOG"
 cd "$FAKE_HOME" || exit 255
 echo "Agent pid 3851507"
 if [ "\${FAKE_CORRUPT:-}" = 1 ]; then cmd="\${cmd/exec cat/cat}; printf x"; fi
@@ -34,14 +35,21 @@ exec bash -c "$cmd"
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     FAKE_HOME: home,
+    FAKE_LOG: path.join(root, 'remote-commands.log'),
     FAIRY_SSH_KEY: 'not a real key',
     FAIRY_SSH_TARGET: 'tester@pi.invalid',
     FAIRY_SSH_KNOWN_HOSTS: 'pi.invalid ssh-ed25519 AAAA',
   }
   const helper = (args, extra = {}) =>
     spawnSync('bash', [HELPER, ...args], { env: { ...env, ...extra }, encoding: 'utf8' })
-  return { home, here, helper }
+  const sent = () => readFileSync(path.join(root, 'remote-commands.log'), 'utf8').trim().split('\n')
+  return { home, here, helper, sent }
 }
+
+// The Pi's login shell is fish. A remote command it reads exactly as bash
+// would: bash -c with a single-quoted script (no quote or backslash inside)
+// and plain paths.
+const FISH_SAFE = /^bash -c '[^'\\]*' pi-ssh( [A-Za-z0-9._\/+-]+)*$/
 
 // Bytes that would trip a text-minded copy: NULs, newlines, a fake marker.
 const awkward = () => Buffer.concat([
@@ -60,6 +68,26 @@ test('get copies a file byte for byte past the login shell\'s "Agent pid" line',
   assert.equal(r.status, 0, r.stderr)
   assert.ok(readFileSync(local).equals(data))
   assert.deepEqual(readdirSync(here), ['snap.sqlite'], 'no temporary files left behind')
+})
+
+test('every remote command get and put send reads the same to fish as to bash', () => {
+  const { home, here, helper, sent } = world()
+  writeFileSync(path.join(home, 'a.sqlite'), awkward())
+  assert.equal(helper(['get', 'a.sqlite', path.join(here, 'a.sqlite')]).status, 0)
+  assert.equal(helper(['put', path.join(here, 'a.sqlite'), 'b.sqlite']).status, 0)
+  const commands = sent()
+  assert.ok(commands.length >= 5)
+  for (const c of commands) assert.match(c, FISH_SAFE)
+})
+
+test('a path with a space or a quote is refused before anything is sent', () => {
+  const { here, helper } = world()
+  for (const bad of ['my backups/x.sqlite', "it's.sqlite"]) {
+    const r = helper(['get', bad, path.join(here, 'x.sqlite')])
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, /won't send to the Pi/)
+  }
+  assert.deepEqual(readdirSync(here), [])
 })
 
 test('get of a missing file fails and keeps nothing', () => {
