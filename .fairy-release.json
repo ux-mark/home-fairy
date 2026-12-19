@@ -1,0 +1,19 @@
+{
+  "host": "ssh",
+  "production_host": "192.168.10.201",
+  "release_branch": "main",
+  "source_branch": "dev",
+  "migration_paths": ["server/src/db/index.ts"],
+  "release_log": {
+    "not_applicable": "home-fairy keeps no release table. rollback_point tags what the Pi ran (release-before-…) and prints the deploy-to-pi.sh --ref command that goes back to it."
+  },
+  "phases": {
+    "preflight":      { "command": "node scripts/pi-release.mjs --target 192.168.10.201 --phase preflight" },
+    "rollback_point": { "command": "node scripts/pi-release.mjs --target 192.168.10.201 --phase rollback_point" },
+    "promote":        { "command": "node scripts/pi-release.mjs --target 192.168.10.201 --phase promote" },
+    "snapshot":       { "command": "node scripts/pi-release.mjs --target 192.168.10.201 --phase snapshot" },
+    "rehearse":       { "command": "node scripts/pi-release.mjs --target 192.168.10.201 --phase rehearse" },
+    "deploy":         { "command": "node scripts/pi-release.mjs --target 192.168.10.201 --phase deploy" },
+    "verify":         { "command": "node scripts/pi-release.mjs --target 192.168.10.201 --phase verify" }
+  }
+}

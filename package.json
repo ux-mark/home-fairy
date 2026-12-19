@@ -2,14 +2,15 @@
   "name": "home-fairy",
   "version": "3.0.0",
   "private": true,
-  "description": "Home Fairy — Home Automation Control System",
+  "description": "Home Fairy \u2014 Home Automation Control System",
   "scripts": {
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
     "dev:client": "npm run dev --prefix client",
     "dev:server": "npm run dev --prefix server",
     "build": "npm run build --prefix client && npm run build --prefix server",
     "start": "npm run start --prefix server",
-    "install:all": "npm install && npm install --prefix client && npm install --prefix server"
+    "install:all": "npm install && npm install --prefix client && npm install --prefix server",
+    "test:release": "node --test scripts/"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"
