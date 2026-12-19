@@ -83,7 +83,7 @@ if command -v pm2 >/dev/null 2>&1; then
     process.stdin.on("data", d => { s += d }).on("end", () => {
       let apps = []
       try { apps = JSON.parse(s.slice(s.indexOf("["))) } catch {}
-      for (const name of ["home-fairy", "kasa-sidecar", "sonos-http-api"]) {
+      for (const name of ["home-fairy", "kasa-sidecar"]) {
         const app = apps.find(a => a.name === name)
         console.log(`pm2.${name}: ${app ? app.pm2_env.status : "absent"}`)
       }
@@ -178,45 +178,6 @@ echo "   Python dependencies installed"
 cd ~/home-fairy
 
 echo ""
-echo "Setting up Sonos HTTP API..."
-SONOS_DIR="$HOME/node-sonos-http-api"
-PATCH_SRC="$HOME/home-fairy/sonos-patches"
-
-if [ ! -d "$SONOS_DIR" ]; then
-  echo "   Cloning node-sonos-http-api (jishi upstream)..."
-  git clone https://github.com/jishi/node-sonos-http-api.git "$SONOS_DIR"
-else
-  echo "   Updating node-sonos-http-api..."
-  cd "$SONOS_DIR" && git pull && cd ~/home-fairy
-fi
-
-# Copy home-fairy's vendored patches into the install and wire patch-package
-# so they re-apply on every `npm install`. See sonos-patches/README.md.
-echo "   Applying home-fairy patches to node-sonos-http-api..."
-mkdir -p "$SONOS_DIR/patches"
-cp "$PATCH_SRC"/*.patch "$SONOS_DIR/patches/"
-cd "$SONOS_DIR"
-if ! grep -q '"patch-package"' package.json; then
-  npm install --save-dev patch-package
-  node -e '
-    const fs = require("fs");
-    const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
-    p.scripts = p.scripts || {};
-    if (p.scripts.postinstall && p.scripts.postinstall !== "patch-package") {
-      p.scripts.postinstall = p.scripts.postinstall + " && patch-package";
-    } else {
-      p.scripts.postinstall = "patch-package";
-    }
-    fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
-  '
-fi
-npm install
-cd ~/home-fairy
-mkdir -p "$SONOS_DIR/logs"
-# Configure Sonos API to use port 3003 (consistent with 3001/3002)
-echo '{"port": 3003}' > "$SONOS_DIR/settings.json"
-
-echo ""
 echo "Building client..."
 cd client && npx vite build && cd ..
 
@@ -238,13 +199,20 @@ echo "Starting services..."
 # Touches only apps in this ecosystem file — leaves unrelated PM2 apps alone
 # (this Pi also runs code-fairy and coding-fairy under the same daemon).
 pm2 startOrReload ecosystem.config.cjs --update-env
+# The server talks to the Sonos speakers itself now. Retire the separate
+# node-sonos-http-api app if an earlier deploy left it running; its folder
+# (~/node-sonos-http-api) is left where it is.
+if pm2 describe sonos-http-api > /dev/null 2>&1; then
+  echo "   Retiring the old sonos-http-api app..."
+  pm2 delete sonos-http-api
+fi
 pm2 save
 
 echo ""
 echo "Running health check..."
 sleep 3
 HEALTH_OK=true
-for app in home-fairy kasa-sidecar sonos-http-api; do
+for app in home-fairy kasa-sidecar; do
   if pm2 jlist 2>/dev/null | grep -q "\"name\":\"$app\".*\"status\":\"online\""; then
     echo "  $app: online"
   else

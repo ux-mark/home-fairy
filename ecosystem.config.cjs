@@ -1,5 +1,3 @@
-const os = require('os')
-
 module.exports = {
   apps: [
     {
@@ -39,26 +37,6 @@ module.exports = {
       },
       error_file: './logs/kasa-error.log',
       out_file: './logs/kasa-out.log',
-      merge_logs: true,
-    },
-    {
-      name: 'sonos-http-api',
-      // Resolve the Sonos API path from the running user's home so the same
-      // config works on every Pi (queen, bog-witch, …) with no per-host edit.
-      cwd: `${os.homedir()}/node-sonos-http-api`,
-      script: 'server.js',
-      watch: false,
-      // Steady-state RSS sits at ~135–140 MB after speaker discovery; the
-      // old 128 MB ceiling was always borderline and started a SIGINT
-      // restart loop after a fresh reload (every 30s, matching PM2's
-      // memory-monitor interval). 256 MB matches the other two apps.
-      max_memory_restart: '256M',
-      restart_delay: 2000,
-      min_uptime: '30s',
-      exp_backoff_restart_delay: 1000,
-      max_restarts: 10,
-      error_file: './logs/sonos-error.log',
-      out_file: './logs/sonos-out.log',
       merge_logs: true,
     },
   ],

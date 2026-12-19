@@ -10,7 +10,7 @@ const LIVE = 'a'.repeat(40)
 const RELEASE = 'b'.repeat(40)
 const allOnline = commit => ({
   commit,
-  'pm2.home-fairy': 'online', 'pm2.kasa-sidecar': 'online', 'pm2.sonos-http-api': 'online',
+  'pm2.home-fairy': 'online', 'pm2.kasa-sidecar': 'online',
 })
 
 test('verifyVerdict: a release passes only on its own commit, every app online and serving', () => {
@@ -36,8 +36,8 @@ test('verifyVerdict: a check run sees what is live, needs only the first page, a
   assert.equal(live.ok, true)
   assert.deepEqual(live.misses, ['the Pi is on aaaaaaa, not bbbbbbb'])
 
-  const sonosDown = { ...allOnline(LIVE), 'pm2.sonos-http-api': 'stopped' }
-  const partly = verifyVerdict({ checkRun: true, check: sonosDown, to: RELEASE, page: '200', api: '0' })
+  const kasaDown = { ...allOnline(LIVE), 'pm2.kasa-sidecar': 'stopped' }
+  const partly = verifyVerdict({ checkRun: true, check: kasaDown, to: RELEASE, page: '200', api: '0' })
   assert.equal(partly.ok, true)
   assert.equal(partly.misses.length, 3)
 
@@ -108,8 +108,8 @@ test('toolchain names what is missing for a native build', () => {
 })
 
 test('appsDown lists every PM2 app that is not online', () => {
-  assert.deepEqual(appsDown({ 'pm2.home-fairy': 'online', 'pm2.kasa-sidecar': 'errored' }),
-    ['kasa-sidecar', 'sonos-http-api'])
+  assert.deepEqual(appsDown({ 'pm2.home-fairy': 'online', 'pm2.kasa-sidecar': 'errored' }), ['kasa-sidecar'])
+  assert.deepEqual(appsDown({ 'pm2.kasa-sidecar': 'online' }), ['home-fairy'])
 })
 
 test('compareCounts: a table gone or emptied is lost; trimmed rows are only reported', () => {
