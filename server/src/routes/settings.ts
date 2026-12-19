@@ -28,6 +28,7 @@ import {
   getSpotify, setSpotify,
   type SettingsGroup,
 } from '../lib/settings-store.js'
+import { sunModeScheduler } from '../lib/sun-mode-scheduler.js'
 import * as SunCalc from 'suncalc'
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production'
@@ -188,6 +189,13 @@ router.put('/:group', (req: Request, res: Response) => {
           return
         }
         setLocation(parsed.data)
+        // Sun times come from the location: reschedule now, so sun modes
+        // start (or move) straight away rather than at midnight.
+        try {
+          sunModeScheduler.refreshFromDb()
+        } catch (err) {
+          console.error('Sun-mode refresh after location change failed:', err)
+        }
         break
       }
       case 'hubitat': {

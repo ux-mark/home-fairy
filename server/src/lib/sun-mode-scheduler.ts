@@ -1,4 +1,4 @@
-import { getSunTimes, type SunTimes } from './sun-tracker.js'
+import { getSunTimes, isLocationConfigured, type SunTimes } from './sun-tracker.js'
 import { getOne, getAll, run } from '../db/index.js'
 import { log } from './logger.js'
 import { FAIRY_QUEEN } from './constants.js'
@@ -15,8 +15,12 @@ interface SunModeMapping {
 
 class SunModeScheduler {
   private timers: ReturnType<typeof setTimeout>[] = []
+  // Kept apart from `timers` so that rescheduling the day (a mode or
+  // location change in Settings) does not cancel tomorrow's refresh.
+  private midnightTimer: ReturnType<typeof setTimeout> | null = null
   private catchUpInterval: ReturnType<typeof setInterval> | null = null
   private io: SocketServer | null = null
+  private pausedForLocation = false
 
   init(socketIo?: SocketServer) {
     this.io = socketIo ?? null
@@ -25,8 +29,28 @@ class SunModeScheduler {
     this.startCatchUpCheck()
   }
 
+  /** False while sun modes wait for a location, so nothing is scheduled. */
+  isActive(): boolean {
+    return !this.pausedForLocation
+  }
+
   scheduleToday() {
     this.clearTimers()
+
+    // Without a location there are no sun times. Sun modes wait, said once,
+    // rather than throwing: a throw here takes the whole server down.
+    if (!isLocationConfigured()) {
+      if (!this.pausedForLocation) {
+        this.pausedForLocation = true
+        console.warn('[sun-modes] Paused: set Latitude and Longitude in Settings to start them.')
+        log('Sun modes paused — set Latitude and Longitude in Settings to start them', 'system', FAIRY_QUEEN)
+      }
+      return
+    }
+    if (this.pausedForLocation) {
+      this.pausedForLocation = false
+      log('Location set — sun modes started', 'system', FAIRY_QUEEN)
+    }
 
     const sunTimes = getSunTimes()
     const now = new Date()
@@ -155,11 +179,15 @@ class SunModeScheduler {
     tomorrow.setHours(0, 0, 30, 0) // 00:00:30 to avoid exact midnight edge cases
 
     const delay = tomorrow.getTime() - now.getTime()
-    const timer = setTimeout(() => {
-      this.scheduleToday()
+    if (this.midnightTimer) clearTimeout(this.midnightTimer)
+    this.midnightTimer = setTimeout(() => {
+      try {
+        this.scheduleToday()
+      } catch (err) {
+        console.error('Midnight sun-mode refresh failed:', err)
+      }
       this.scheduleMidnightRefresh()
     }, delay)
-    this.timers.push(timer)
   }
 
   /**
@@ -171,6 +199,7 @@ class SunModeScheduler {
     if (this.catchUpInterval) clearInterval(this.catchUpInterval)
     this.catchUpInterval = setInterval(() => {
       try {
+        if (!isLocationConfigured()) return // paused; scheduleToday said so once
         const sunTimes = getSunTimes()
         const now = new Date()
         const mappings = this.getMappings(sunTimes)
@@ -216,6 +245,10 @@ class SunModeScheduler {
 
   shutdown() {
     this.clearTimers()
+    if (this.midnightTimer) {
+      clearTimeout(this.midnightTimer)
+      this.midnightTimer = null
+    }
     if (this.catchUpInterval) {
       clearInterval(this.catchUpInterval)
       this.catchUpInterval = null

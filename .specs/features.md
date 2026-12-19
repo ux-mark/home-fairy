@@ -441,7 +441,7 @@ Any logged-in user (Manager or Resident) can change their own password from thei
 ### Location and Locale Settings
 **Status**: available
 
-Set latitude, longitude, timezone and locale from the UI. Drives auto-play schedule gating, sun-tracking, and weather queries. Migrated from `.env`.
+Set latitude, longitude, timezone and locale from the UI. Drives auto-play schedule gating, sun-tracking, and weather queries. Migrated from `.env`. Until latitude and longitude are set, automatic sun modes are paused (the log says so once) and the server runs on; saving a location starts them straight away.
 
 ### Hubitat Settings
 **Status**: available

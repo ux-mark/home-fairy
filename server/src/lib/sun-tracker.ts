@@ -15,15 +15,21 @@ export interface SunTimes {
   goldenHourEnd: string
 }
 
-function getCoords(): { lat: number; lon: number } {
+/** True once Latitude and Longitude are both set in Settings. */
+export function isLocationConfigured(): boolean {
   const { latitude, longitude } = getLocation()
-  if (
-    typeof latitude !== 'number' || !Number.isFinite(latitude) ||
-    typeof longitude !== 'number' || !Number.isFinite(longitude)
-  ) {
+  return (
+    typeof latitude === 'number' && Number.isFinite(latitude) &&
+    typeof longitude === 'number' && Number.isFinite(longitude)
+  )
+}
+
+function getCoords(): { lat: number; lon: number } {
+  if (!isLocationConfigured()) {
     throw new Error('Location not configured — set Latitude and Longitude in Settings')
   }
-  return { lat: latitude, lon: longitude }
+  const { latitude, longitude } = getLocation()
+  return { lat: latitude as number, lon: longitude as number }
 }
 
 export function getSunTimes(date?: Date): SunTimes {
