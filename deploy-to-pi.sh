@@ -47,6 +47,20 @@ ssh -t "$PI_HOST" bash -s << 'REMOTE'
 set -e
 cd ~/home-fairy
 
+# The server's dependencies set a Node floor (server/package.json "engines").
+# npm only warns on a mismatch, so stop here rather than deploy a server
+# that installs but fails at run time.
+NODE_FLOOR=$(node -p "require('./server/package.json').engines.node.replace(/^>=/, '')")
+if ! node -e "
+  const want = process.argv[1].split('.').map(Number)
+  const have = process.versions.node.split('.').map(Number)
+  for (let i = 0; i < 3; i++) { if (have[i] !== want[i]) process.exit(have[i] > want[i] ? 0 : 1) }
+" "$NODE_FLOOR"; then
+  echo "ERROR: the Pi runs Node $(node -v); home-fairy's server needs Node $NODE_FLOOR or later."
+  echo "Upgrade Node on the Pi, then deploy again. Nothing was installed or restarted."
+  exit 1
+fi
+
 echo "Installing Node dependencies..."
 npm run install:all
 
