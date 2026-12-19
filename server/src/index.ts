@@ -45,6 +45,7 @@ import { setSocketServer } from './lib/socket.js'
 import { auth } from './lib/auth.js'
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node'
 import { requireAuth } from './middleware/requireAuth.js'
+import { ensureAuthTables, ensureDevAdmin, attachViteDev } from './lib/dev-setup.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -340,6 +341,20 @@ app.post('/hubitat', async (req, res) => {
   }
 })
 
+// Development: the sign-in tables and a dev admin on a fresh database, and the
+// client served by Vite from this server, so the one port is the whole app.
+// Production serves the built client below and is left exactly as it was.
+let viteDev: { close: () => Promise<void> } | null = null
+if (!IS_PRODUCTION) {
+  const made = await ensureAuthTables(auth.options)
+  if (made.length) console.log(`[dev] Created sign-in tables: ${made.join(', ')}`)
+  const devAdmin = await ensureDevAdmin(db, auth)
+  if (devAdmin) console.log(`[dev] No users yet — created dev admin ${devAdmin} (password: DEV_ADMIN_PASSWORD, or the default in .specs/PROJECT_SPEC.md)`)
+  if (process.env.FAIRY_DEV_CLIENT !== 'off') {
+    viteDev = await attachViteDev(app, httpServer, path.join(__dirname, '../../client'))
+  }
+}
+
 // Serve static files in production
 const clientDist = path.join(__dirname, '../../client/dist')
 app.use(express.static(clientDist))
@@ -475,6 +490,7 @@ function shutdown(signal: string): void {
   weatherIndicator.stop()
   sunModeScheduler.shutdown()
   timeTriggerScheduler.clearTimers()
+  viteDev?.close().catch(() => {})
 
   io.close(() => {
     httpServer.close(() => {
