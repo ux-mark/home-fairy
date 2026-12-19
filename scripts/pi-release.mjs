@@ -204,8 +204,16 @@ class Release {
   }
 
   check() {
-    const out = run('bash', [path.join(REPO, 'deploy-to-pi.sh'), '--target', this.target, '--check']).stdout
-    return parseCheck(out)
+    const r = run('bash', [path.join(REPO, 'deploy-to-pi.sh'), '--target', this.target, '--check'], { check: false })
+    if (r.status !== 0) {
+      const said = `${r.stderr || ''}${r.stdout || ''}`.trim().replace(/\.$/, '')
+      throw new Stop(`Couldn't reach the Pi at ${this.target} with this run's key${said ? `: ${said}` : ''}. `
+        + (/Permission denied/.test(said)
+          ? 'The Pi refused the key. A Release\'s key lasts 30 minutes, so a run resumed later needs a fresh Release; otherwise check that the Pi still trusts Docker Fairy\'s SSH CA (TrustedUserCAKeys). '
+          : '')
+        + `Nothing ${this.phase === 'verify' ? 'more ' : ''}has moved in this phase.`)
+    }
+    return parseCheck(r.stdout)
   }
 
   snapshotsDir() {
