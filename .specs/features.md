@@ -395,7 +395,7 @@ Three user roles with different permissions:
 ### Login
 **Status**: available
 
-Email and password sign-in with session cookies (30-day expiry, daily refresh). Cookie-cached sessions for fast page loads.
+Email and password sign-in with session cookies (30-day expiry, daily refresh). Cookie-cached sessions for fast page loads. A successful sign-in goes straight to the page you were heading for. On a development server, a database with no users gets a dev admin (see PROJECT_SPEC, Development server).
 
 ### Access Links and QR Codes
 **Status**: available
