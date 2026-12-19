@@ -511,3 +511,29 @@ Legacy and automated content (motion-triggered scenes, timer activations, pre-ex
 **Status**: available
 
 A `user_actions` table records who performed what action (create, update, delete, activate, deactivate) on which entity (currently scenes, extensible to rooms, devices, etc.). Queryable via `GET /api/user-actions` with optional filters for entity type, entity ID, and user ID.
+
+---
+
+## 17. Releasing to the Pi
+
+### Release from Code Fairy
+**Status**: built, waiting on Docker Fairy's SSH host (docker-fairy #420, code-fairy #421)
+
+Press **Release** in Code Fairy and home-fairy goes to the Raspberry Pi in seven steps.
+- It checks the Pi first: it answers, its Node is new enough for the release, and nobody has edited files on it by hand.
+- It tags what the Pi runs now, so there is a way back, and moves `main` forward.
+- It copies the Pi's database (the last 5 copies are kept on the Pi), and tries any database change on a copy first.
+- It then deploys, and confirms the app serves with every table still there.
+
+Each Release uses a key Docker Fairy makes for that run, after your passkey, and it stops working within minutes. No lasting key to the Pi is kept anywhere. Until Docker Fairy's SSH host is in place, a Release stops at its first step and nothing changes.
+
+### Check the Pi
+**Status**: available
+
+`bash deploy-to-pi.sh --check` reports, without changing anything:
+- the Pi's Node version, and whether it meets the server's floor;
+- whether a C++ toolchain (make, g++, python3) is installed;
+- the PM2 apps' state;
+- the commit the Pi runs.
+
+It runs from your Mac, or from an agent in a production session you open in Code Fairy.
