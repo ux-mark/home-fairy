@@ -3,8 +3,53 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parseArgs, addressOf, parseCheck, nodeAtLeast, floorFrom, toolchain, appsDown,
-  compareCounts, schemaChanges, main, Stop, PHASES,
+  compareCounts, schemaChanges, verifyVerdict, main, Stop, PHASES,
 } from './pi-release.mjs'
+
+const LIVE = 'a'.repeat(40)
+const RELEASE = 'b'.repeat(40)
+const allOnline = commit => ({
+  commit,
+  'pm2.home-fairy': 'online', 'pm2.kasa-sidecar': 'online', 'pm2.sonos-http-api': 'online',
+})
+
+test('verifyVerdict: a release passes only on its own commit, every app online and serving', () => {
+  const ok = verifyVerdict({ checkRun: false, check: allOnline(RELEASE), to: RELEASE, page: '200', api: '401' })
+  assert.deepEqual(ok, { ok: true, misses: [] })
+
+  const stale = verifyVerdict({ checkRun: false, check: allOnline(LIVE), to: RELEASE, page: '200', api: '401' })
+  assert.equal(stale.ok, false)
+  assert.deepEqual(stale.misses, ['the Pi is on aaaaaaa, not bbbbbbb'])
+
+  const down = { ...allOnline(RELEASE), 'pm2.kasa-sidecar': 'errored' }
+  const v = verifyVerdict({ checkRun: false, check: down, to: RELEASE, page: '200', api: '500' })
+  assert.equal(v.ok, false)
+  assert.deepEqual(v.misses, [
+    'not online: kasa-sidecar (errored)',
+    'the app answered / with 200 and the API with 500',
+  ])
+})
+
+test('verifyVerdict: a check run sees what is live, needs only the first page, and reports the rest', () => {
+  // Release 5: a check run, the Pi still on what is live, serving. It must pass.
+  const live = verifyVerdict({ checkRun: true, check: allOnline(LIVE), to: RELEASE, page: '200', api: '401' })
+  assert.equal(live.ok, true)
+  assert.deepEqual(live.misses, ['the Pi is on aaaaaaa, not bbbbbbb'])
+
+  const sonosDown = { ...allOnline(LIVE), 'pm2.sonos-http-api': 'stopped' }
+  const partly = verifyVerdict({ checkRun: true, check: sonosDown, to: RELEASE, page: '200', api: '0' })
+  assert.equal(partly.ok, true)
+  assert.equal(partly.misses.length, 3)
+
+  // The Pi's probe prints 0 for a port nothing answers on…
+  const dark = verifyVerdict({ checkRun: true, check: allOnline(LIVE), to: RELEASE, page: '0', api: '0' })
+  assert.equal(dark.ok, false)
+  assert.match(dark.misses.at(-1), /answered \/ with 0 and the API with 0/)
+  // …and output that could not be read at all leaves both unset.
+  const unread = verifyVerdict({ checkRun: true, check: allOnline(LIVE), to: RELEASE, page: undefined, api: undefined })
+  assert.equal(unread.ok, false)
+  assert.match(unread.misses.at(-1), /answered \/ with nothing and the API with nothing/)
+})
 
 test('parseArgs takes a target and a phase from the fixed list', () => {
   assert.deepEqual(parseArgs(['--target', '192.168.10.201', '--phase', 'deploy']),
