@@ -119,19 +119,26 @@ The Vite dev server proxies API requests to the Express server. Hot reload works
 
 ## Deployment to Pi
 
-If you develop on another machine and deploy to the Pi:
+From Code Fairy, press **Release**: it runs the phases in `.fairy-release.json`
+(checks, a rollback tag, promote `main`, snapshot the Pi's database, rehearse a
+schema change on a copy, deploy, verify) with a short-lived SSH key Docker Fairy
+makes for that run. See *Reaching the Pi* in `.specs/PROJECT_SPEC.md`.
+
+From your Mac, with your own ssh access to the Pi:
 
 ```bash
 bash deploy-to-pi.sh                   # default: do not copy the local DB
 bash deploy-to-pi.sh --include-db      # copy local DB to Pi (overwrites; up to 5 timestamped backups kept)
+bash deploy-to-pi.sh --ref <sha>       # move the Pi's checkout to that commit (from GitHub) first
+bash deploy-to-pi.sh --check           # read-only: Node, C++ toolchain, PM2, the commit it runs
 ```
 
 This installs dependencies, sets up the Python venv for the Kasa sidecar,
 clones/updates `node-sonos-http-api`, builds the client and server, and
 calls `pm2 startOrReload` on `ecosystem.config.cjs` so the three services
 are started or zero-downtime-reloaded without disturbing any unrelated
-PM2 apps on the same daemon. Edit `PI_HOST` in the script to match your
-Pi's address.
+PM2 apps on the same daemon. The Pi's address is in `scripts/pi-ssh.sh`
+(`FAIRY_SSH_TARGET` overrides it).
 
 ## Project structure
 
@@ -155,6 +162,7 @@ home-fairy/
   .testing/            Playwright E2E tests
   ecosystem.config.cjs PM2 process configuration
   deploy-to-pi.sh      Remote deployment script
+  scripts/             pi-ssh.sh (reaching the Pi), pi-release.mjs (Release phases)
 ```
 
 ## Key features

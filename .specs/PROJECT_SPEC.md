@@ -10,6 +10,8 @@ Home Fairy is a home automation control system with a React frontend and Express
 - **Database**: SQLite with WAL mode. Tables: rooms, scenes, scene_rooms, scene_modes, room_auto_scenes, modes, mode_triggers, light_rooms, device_rooms, hub_devices, kasa_devices, sonos_speakers, sonos_auto_play, current_state, logs, device_history, room_activity, notifications, user_actions
 - **Package manager**: npm
 - **Process manager (production)**: PM2
+- Host: a Raspberry Pi on the owner's LAN, reached over SSH (Docker Fairy's SSH host, `"host": "ssh"` in `.fairy-release.json`)
+- Framework: React + Vite single-page app, served by the Express server as one Node process under PM2
 - **External services (managed by PM2)**:
   - `kasa-sidecar` — Python FastAPI sidecar for Kasa device control (port 3002, source: `server/kasa/`)
   - `sonos-http-api` — [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) for Sonos speaker control (port 3003, installed at `~/node-sonos-http-api/`). Cloned pristine from jishi upstream; `deploy-to-pi.sh` then copies the `*.patch` files from `home-fairy/sonos-patches/` into the install and wires `patch-package` so the patches re-apply on every `npm install`. See `sonos-patches/README.md` for the patch's history and what to do if upstream changes break it.
@@ -105,8 +107,13 @@ cd server && npx tsc --noEmit
 # Lint (oxlint; config in client/.oxlintrc.json)
 cd client && npm run lint
 
-# Deploy to Pi
-bash deploy-to-pi.sh
+# Deploy to Pi (from the owner's Mac; or press Release in Code Fairy)
+bash deploy-to-pi.sh                  # deploy what the Pi's checkout has
+bash deploy-to-pi.sh --ref <sha>      # move the Pi to that commit first, then deploy
+bash deploy-to-pi.sh --check          # read-only: Node and its floor, C++ toolchain, PM2, commit
+
+# Release phase logic (unit tests)
+npm run test:release
 ```
 
 ## UI/UX Standards
@@ -207,6 +214,21 @@ Every device type has a dedicated detail route. Links to devices must use the co
 - Database: ~/home-fairy/server/data/thefairies.sqlite
 - External access: Cloudflare tunnel → home.thefairies.ie
 - Hubitat webhook: http://192.168.10.201:3001/hubitat
+
+### Reaching the Pi
+- **Connection:** `scripts/pi-ssh.sh` is the only place that knows how to reach the Pi; `deploy-to-pi.sh` and the Release phases go through it.
+- **From Code Fairy** (a Release, or a production session for checks): Docker Fairy's SSH host (docker-fairy #420) gives the run a key and certificate lasting minutes, signed by a CA the Pi trusts (`TrustedUserCAKeys`), in `FAIRY_SSH_TARGET`, `FAIRY_SSH_KEY`, `FAIRY_SSH_CERT` and `FAIRY_SSH_KNOWN_HOSTS`. They are written to a private temporary folder for one call, the host key is checked strictly, and nothing prompts. No key lives in the repo, a `.env` or the environment.
+- **Inside a Fairy environment with no key:** it refuses and says so. Nothing is sent.
+- **From the owner's Mac** with no `FAIRY_SSH_KEY` set: his own ssh setup, to `queen@192.168.10.201`, as before.
+- **Release** (`.fairy-release.json`, every phase `node scripts/pi-release.mjs --target 192.168.10.201 --phase <name>`):
+  - preflight: the run's key is present and for 192.168.10.201; dev is still the release; main only moves forward; the Pi answers; its Node meets the release's floor; the C++ toolchain is reported; no local edits or unknown commits on the Pi.
+  - rollback_point: tags what the Pi runs (`release-before-…`) and prints the `deploy-to-pi.sh --ref` command that goes back to it.
+  - promote: main fast-forwards to the release commit.
+  - snapshot: a consistent copy of the Pi's database (better-sqlite3 backup) in `~/home-fairy/server/data/backups/` (last 5 kept), copied down to the environment's release backups, with row counts.
+  - rehearse (data lane, when `server/src/db/index.ts` changes): the release commit's `initDb()` on a copy of the snapshot; schema changes and row counts before and after; stops if a table is lost or emptied.
+  - deploy: `deploy-to-pi.sh --ref <sha>`: the Pi fetches from GitHub (the repo is public), moves `main` to the commit, then installs, builds and reloads PM2.
+  - verify: the Pi runs the commit, the three PM2 apps are online, `/` serves (200) and the API answers (401 without a session), and no table from the snapshot is gone or emptied.
+- **The production gate:** add `192.168.10.201` to Rules → What this environment counts as production.
 
 ## GitHub
 Repository: https://github.com/ux-mark/home-fairy
