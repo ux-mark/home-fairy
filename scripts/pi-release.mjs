@@ -5,9 +5,11 @@
 //
 // .fairy-release.json names this script for every phase. Code Fairy runs them
 // in order, from the main checkout, with FAIRY_RELEASE_TO_SHA (the commit being
-// released), FAIRY_RELEASE_FROM_SHA (empty on a first release) and
-// FAIRY_RELEASE_LANE. The Pi is reached through scripts/pi-ssh.sh, with the key
-// Docker Fairy makes for the run; nothing here holds a credential.
+// released), FAIRY_RELEASE_FROM_SHA (empty on a first release),
+// FAIRY_RELEASE_LANE and FAIRY_RELEASE_MODE (`check` for a run that deploys
+// nothing, whose verify looks at what is live now). The Pi is reached through
+// scripts/pi-ssh.sh, with the key Docker Fairy makes for the run; nothing here
+// holds a credential.
 //
 // The address is named on the command line so the production gate sees it, and
 // it must be the address the run's key is for.
@@ -97,6 +99,23 @@ export function toolchain(check) {
 /** Apps not online, from a parsed check. */
 export function appsDown(check) {
   return APPS.filter(a => check[`pm2.${a}`] !== 'online')
+}
+
+/**
+ * What verify makes of one look at the Pi. `misses` says everything that is
+ * not as a deployed release would leave it. A release passes only with none.
+ * A check run (FAIRY_RELEASE_MODE=check) deploys nothing, so the Pi is still
+ * on what is live now: it needs only the first page to answer, and the
+ * misses are reported as not live yet, never stopped on.
+ */
+export function verifyVerdict({ checkRun, check, to, page, api }) {
+  const misses = []
+  if (check.commit !== to) misses.push(`the Pi is on ${short(check.commit)}, not ${short(to)}`)
+  const down = appsDown(check)
+  if (down.length) misses.push(`not online: ${down.map(a => `${a} (${check[`pm2.${a}`]})`).join(', ')}`)
+  const serving = page === '200' && (api === '200' || api === '401')
+  if (!serving) misses.push(`the app answered / with ${page || 'nothing'} and the API with ${api || 'nothing'}`)
+  return { ok: checkRun ? page === '200' : misses.length === 0, misses }
 }
 
 /**
@@ -430,6 +449,7 @@ echo "SNAPSHOT server/data/backups/${name}"
     const waitFor = Number(process.env.FAIRY_RELEASE_WAIT_SECONDS || 90)
     const step = Number(process.env.FAIRY_RELEASE_WAIT_STEP || 5)
     const deadline = Date.now() + waitFor * 1000
+    const checkRun = process.env.FAIRY_RELEASE_MODE === 'check'
     let c
     let http
     for (;;) {
@@ -439,15 +459,17 @@ echo "SNAPSHOT server/data/backups/${name}"
         Promise.all([get("/"), get("/api/system/health")]).then(([page, api]) => console.log("page " + page + " api " + api))
       '`).trim()
       const [, page, api] = http.match(/page (\d+) api (\d+)/) || []
-      const serving = page === '200' && (api === '200' || api === '401')
-      if (c.commit === rel.to && appsDown(c).length === 0 && serving) break
-      if (Date.now() > deadline) {
-        const why = []
-        if (c.commit !== rel.to) why.push(`the Pi is on ${short(c.commit)}, not ${short(rel.to)}`)
-        if (appsDown(c).length) why.push(`not online: ${appsDown(c).map(a => `${a} (${c[`pm2.${a}`]})`).join(', ')}`)
-        if (!serving) why.push(`the app answered / with ${page || 'nothing'} and the API with ${api || 'nothing'}`)
-        throw new Stop(`After ${waitFor}s: ${why.join('; ')}.`)
+      const v = verifyVerdict({ checkRun, check: c, to: rel.to, page, api })
+      if (checkRun) {
+        // Nothing was deployed, so there is nothing to wait for: one look.
+        say(`Check run: nothing was deployed, so this looks at what the Pi serves now (${short(c.commit)}).`)
+        if (!v.ok) throw new Stop(`The app's first page does not answer: ${v.misses.join('; ')}.`)
+        say(`The app serves its page (${http}).`)
+        if (v.misses.length) say(`Not live yet, as expected before the deploy: ${v.misses.join('; ')}.`)
+        return
       }
+      if (v.ok) break
+      if (Date.now() > deadline) throw new Stop(`After ${waitFor}s: ${v.misses.join('; ')}.`)
       spawnSync('sleep', [String(step)])
     }
     say(`The Pi runs ${short(rel.to)}; ${APPS.join(', ')} are online.`)

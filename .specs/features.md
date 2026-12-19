@@ -524,6 +524,7 @@ Press **Release** in Code Fairy and home-fairy goes to the Raspberry Pi in seven
 - It tags what the Pi runs now, so there is a way back, and moves `main` forward.
 - It copies the Pi's database (the last 5 copies are kept on the Pi), and tries any database change on a copy first.
 - It then deploys, and confirms the app serves with every table still there.
+- Until a release has gone all the way through once, a press is a check: it runs only the first and last steps, changes nothing, and passes when the app the Pi serves now answers. What is not live yet (the new commit) is listed, not failed on.
 
 Each Release uses a key Docker Fairy makes for that run, after your passkey, and it stops working within minutes. No lasting key to the Pi is kept anywhere. Until Docker Fairy's SSH host is in place, a Release stops at its first step and nothing changes.
 

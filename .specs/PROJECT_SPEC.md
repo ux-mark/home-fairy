@@ -237,7 +237,7 @@ Every device type has a dedicated detail route. Links to devices must use the co
   - snapshot: a consistent copy of the Pi's database (better-sqlite3 backup) in `~/home-fairy/server/data/backups/` (last 5 kept), copied down to the environment's release backups, with row counts.
   - rehearse (data lane, when `server/src/db/index.ts` changes): the release commit's `initDb()` on a copy of the snapshot; schema changes and row counts before and after; stops if a table is lost or emptied.
   - deploy: `deploy-to-pi.sh --ref <sha>`: the Pi fetches from GitHub (the repo is public), moves `main` to the commit, then installs, builds and reloads PM2.
-  - verify: the Pi runs the commit, the three PM2 apps are online, `/` serves (200) and the API answers (401 without a session), and no table from the snapshot is gone or emptied.
+  - verify: the Pi runs the commit, the three PM2 apps are online, `/` serves (200) and the API answers (401 without a session), and no table from the snapshot is gone or emptied. In a check run (`FAIRY_RELEASE_MODE=check`, which Code Fairy runs, preflight and verify only, until this setup has completed a release) nothing is deployed, so verify takes one look at what is live: it needs `/` to answer 200, and reports the rest (the Pi's commit, PM2, the API) as not live yet.
 - **The production gate:** add `192.168.10.201` to Rules → What this environment counts as production.
 
 ## GitHub
