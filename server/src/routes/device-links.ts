@@ -303,7 +303,7 @@ router.post('/', async (req: Request, res: Response) => {
     res.status(201).json(enriched)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)

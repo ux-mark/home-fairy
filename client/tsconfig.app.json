@@ -16,8 +16,7 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
-    /* Path alias */
-    "baseUrl": ".",
+    /* Path alias (relative to this file; baseUrl was removed in TypeScript 7) */
     "paths": {
       "@/*": ["./src/*"]
     },

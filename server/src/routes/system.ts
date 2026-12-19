@@ -158,7 +158,7 @@ router.put('/mode', (req: Request, res: Response) => {
     res.json({ mode: body.mode })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -559,7 +559,7 @@ router.post('/modes', (req: Request, res: Response) => {
     res.json(getAllModeNames())
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -587,7 +587,7 @@ router.put('/modes/reorder', (req: Request, res: Response) => {
     res.json({ modes: getAllModeNames() })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -678,7 +678,7 @@ router.put('/modes/:mode', (req: Request, res: Response) => {
     res.json({ name: effectiveName, updatedScenes })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -851,7 +851,7 @@ router.post('/modes/:mode/triggers', (req: Request, res: Response) => {
     res.status(201).json(created ? parseTrigger(created) : { id: insertResult.lastInsertRowid })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -914,7 +914,7 @@ router.put('/modes/:mode/triggers/:id', (req: Request, res: Response) => {
     res.json(updated ? parseTrigger(updated) : { id: triggerId })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)

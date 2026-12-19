@@ -80,7 +80,7 @@ router.get('/', (req: Request, res: Response) => {
 router.post('/', (req: Request, res: Response) => {
   const parsed = createSchema.safeParse(req.body)
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0].message })
+    res.status(400).json({ error: parsed.error.issues[0].message })
     return
   }
   try {
@@ -142,7 +142,7 @@ router.put('/:id', (req: Request, res: Response) => {
   }
   const parsed = renameSchema.safeParse(req.body)
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0].message })
+    res.status(400).json({ error: parsed.error.issues[0].message })
     return
   }
   try {
@@ -195,7 +195,7 @@ router.post('/:id/items', (req: Request, res: Response) => {
   }
   const parsed = addItemSchema.safeParse(req.body)
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0].message })
+    res.status(400).json({ error: parsed.error.issues[0].message })
     return
   }
   try {
@@ -263,7 +263,7 @@ router.put('/:id/items/reorder', (req: Request, res: Response) => {
   }
   const parsed = reorderSchema.safeParse(req.body)
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0].message })
+    res.status(400).json({ error: parsed.error.issues[0].message })
     return
   }
   try {

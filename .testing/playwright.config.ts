@@ -15,7 +15,10 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   webServer: {
-    command: 'npx vite --port 8100',
+    // --bypass-lock: from Vite 8.4 a second dev server for the same project
+    // refuses to start while another runs (e.g. `npm run dev` on :8000). This
+    // one is deliberate, on its own port with a dead API proxy.
+    command: 'npx vite --port 8100 --bypass-lock',
     cwd: '../client',
     port: 8100,
     reuseExistingServer: true,

@@ -28,7 +28,7 @@ import {
   getSpotify, setSpotify,
   type SettingsGroup,
 } from '../lib/settings-store.js'
-import SunCalc from 'suncalc'
+import * as SunCalc from 'suncalc'
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production'
 
@@ -319,6 +319,9 @@ router.post('/location/test', (req: Request, res: Response) => {
   try {
     const now = new Date()
     const sun = SunCalc.getTimes(now, latitude, longitude)
+    if (!sun.sunrise || !sun.sunset) {
+      throw new Error('The sun does not rise or set at this location today')
+    }
     const fmt = new Intl.DateTimeFormat('en-GB', {
       hour: '2-digit',
       minute: '2-digit',

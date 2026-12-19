@@ -296,7 +296,7 @@ const deviceRoomSchema = z.object({
   device_label: z.string().min(1),
   device_type: z.enum(['motion', 'sensor', 'contact', 'temperature', 'switch', 'dimmer', 'light', 'lock', 'thermostat', 'unknown', 'kasa_plug', 'kasa_strip', 'kasa_outlet', 'kasa_switch', 'kasa_dimmer']),
   room_name: z.string().min(1),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
 })
 
 // POST /device-rooms — assign device to room
@@ -330,7 +330,7 @@ router.post('/device-rooms', (req: Request, res: Response) => {
     })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)

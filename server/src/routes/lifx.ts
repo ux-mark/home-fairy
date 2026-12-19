@@ -25,7 +25,7 @@ const batchStateItemSchema = z.object({
 
 const batchStatesSchema = z.object({
   states: z.array(batchStateItemSchema).min(1).max(50),
-  defaults: z.record(z.unknown()).optional(),
+  defaults: z.record(z.string(), z.unknown()).optional(),
 })
 
 const effectParamsSchema = z.object({
@@ -78,7 +78,7 @@ router.put('/lights/states', async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -162,7 +162,7 @@ router.put('/lights/:selector/state', async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -242,7 +242,7 @@ router.post('/lights/:selector/effects/:effect', async (req: Request, res: Respo
     res.json(data)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)

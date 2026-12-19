@@ -108,7 +108,7 @@ const commandSchema = z.object({
   device_id: z.union([z.number(), z.string()]).optional(),
   value: z.union([z.string(), z.number()]).optional(),
   effect: z.enum(['breathe', 'pulse', 'move']).optional(),
-  effect_params: z.record(z.unknown()).optional(),
+  effect_params: z.record(z.string(), z.unknown()).optional(),
 })
 
 const createSceneSchema = z.object({
@@ -310,7 +310,7 @@ router.put('/reorder', (req: Request, res: Response) => {
     res.json(scenes)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -376,7 +376,7 @@ router.post('/', (req: Request, res: Response) => {
     res.status(201).json(parseScene(created!))
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -473,7 +473,7 @@ router.put('/:name', (req: Request, res: Response) => {
     res.json(parseScene(updated!))
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
