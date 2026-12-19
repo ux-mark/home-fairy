@@ -163,7 +163,7 @@ router.put('/reorder', (req: Request, res: Response) => {
     res.json(rows.map(row => parseRoom(row, userNameMap)))
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -231,8 +231,8 @@ router.post('/', (req: Request, res: Response) => {
     res.status(201).json(parseRoom(created!, userNameMap))
   } catch (err) {
     if (err instanceof z.ZodError) {
-      console.error('[rooms POST] validation error:', JSON.stringify(err.errors))
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      console.error('[rooms POST] validation error:', JSON.stringify(err.issues))
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -305,7 +305,7 @@ router.put('/:name', (req: Request, res: Response) => {
     res.json(parseRoom(updated!, userNameMap))
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -390,7 +390,7 @@ router.put('/:name/default-scene', (req: Request, res: Response) => {
     res.json(result)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)

@@ -90,7 +90,7 @@ router.post('/rooms', (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: 'Validation failed', details: err.errors })
+      res.status(400).json({ error: 'Validation failed', details: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)

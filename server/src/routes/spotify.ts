@@ -215,7 +215,7 @@ const pinSchema = z.object({
 router.post('/pinned', requireAuth, async (req: Request, res: Response) => {
   const parsed = pinSchema.safeParse(req.body)
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.errors[0].message })
+    res.status(400).json({ error: parsed.error.issues[0].message })
     return
   }
   const playlistId = parsePlaylistInput(parsed.data.input)

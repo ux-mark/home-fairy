@@ -427,7 +427,7 @@ router.post('/follow-me/toggle', (req: Request, res: Response) => {
     res.json({ enabled })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -492,7 +492,7 @@ router.post('/speakers', (req: Request, res: Response) => {
     res.json(created)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -538,7 +538,7 @@ router.put('/speakers/:room', (req: Request, res: Response) => {
     res.json(updated)
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -670,7 +670,7 @@ router.post('/auto-play', (req: Request, res: Response) => {
     res.status(201).json(parseAutoPlayRow(created))
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -759,7 +759,7 @@ router.put('/auto-play/:id', (req: Request, res: Response) => {
     res.json(parseAutoPlayRow(updated))
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1355,7 +1355,7 @@ router.post('/shuffle/:speaker', async (req: Request, res: Response) => {
     res.json({ speaker, shuffle: enabled })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1388,7 +1388,7 @@ router.post('/repeat/:speaker', async (req: Request, res: Response) => {
     res.json({ speaker, repeat: enabled, mode: resolvedMode })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1408,7 +1408,7 @@ router.post('/seek/:speaker', async (req: Request, res: Response) => {
     res.json({ speaker, seconds })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1456,7 +1456,7 @@ router.post('/play-favourite/:speaker', async (req: Request, res: Response) => {
     res.json({ speaker, favourite: name })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1558,7 +1558,7 @@ router.put('/volume/:speaker', async (req: Request, res: Response) => {
     res.json({ speaker, volume: level })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1576,7 +1576,7 @@ router.put('/group-volume/:speaker', async (req: Request, res: Response) => {
     res.json({ speaker, groupVolume: level })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1600,7 +1600,7 @@ router.put('/mute/:speaker', async (req: Request, res: Response) => {
     res.json({ speaker, muted })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
@@ -1623,7 +1623,7 @@ router.put('/mute-all', async (req: Request, res: Response) => {
     res.json({ muted, affectedSpeakers: coordinators.length })
   } catch (err) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ error: err.errors })
+      res.status(400).json({ error: err.issues })
       return
     }
     const msg = err instanceof Error ? err.message : String(err)
