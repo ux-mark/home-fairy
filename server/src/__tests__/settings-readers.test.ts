@@ -69,6 +69,25 @@ describe('sun-tracker uses settings-store getLocation', () => {
     assert.match(t.solarNoon, /^\d{4}-\d{2}-\d{2}T/)
   })
 
+  test('an event that does not happen that day (polar night) → getSunTimes names it', () => {
+    store.setLocation({ latitude: 69.65, longitude: 18.96, timezone: 'Europe/Oslo', locale: 'en-IE' })
+    assert.throws(
+      () => getSunTimes(new Date('2026-12-21T11:00:00Z')),
+      /No sunrise at this location on this day/,
+    )
+  })
+
+  test('getCurrentSunPhase reads the day: night in polar night, day phases at Dublin', () => {
+    store.setLocation({ latitude: 69.65, longitude: 18.96, timezone: 'Europe/Oslo', locale: 'en-IE' })
+    assert.equal(getCurrentSunPhase(new Date('2026-12-21T16:30:00Z')), 'night')
+
+    store.setLocation({ latitude: 53.34, longitude: -6.27, timezone: 'Europe/Dublin', locale: 'en-IE' })
+    assert.equal(getCurrentSunPhase(new Date('2026-06-21T03:30:00Z')), 'dawn')
+    assert.equal(getCurrentSunPhase(new Date('2026-06-21T09:00:00Z')), 'morning')
+    assert.equal(getCurrentSunPhase(new Date('2026-06-21T15:00:00Z')), 'afternoon')
+    assert.equal(getCurrentSunPhase(new Date('2026-06-21T23:59:00Z')), 'night')
+  })
+
   test('getCurrentSunPhase throws when location unset', () => {
     assert.throws(
       () => getCurrentSunPhase(),
