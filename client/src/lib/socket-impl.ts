@@ -12,8 +12,9 @@ let socket: Socket | null = null
 
 export function getSocket(): Socket {
   if (!socket) {
-    const url = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
-    socket = io(url, {
+    // Same origin in dev as in production: `npm run dev` serves the app and
+    // the API on one port, and a standalone Vite proxies /socket.io.
+    socket = io(window.location.origin, {
       transports: ['websocket', 'polling'],
       withCredentials: true,
       reconnection: true,

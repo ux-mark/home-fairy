@@ -7,6 +7,7 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/'
+  const { refetch: refetchSession } = authClient.useSession()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -29,6 +30,9 @@ export default function LoginPage() {
         return
       }
 
+      // The guard reads the shared session store; fill it before leaving,
+      // or it still holds "signed out" and sends us straight back here.
+      await refetchSession()
       navigate(from, { replace: true })
     } catch {
       setError('Something went wrong. Please try again.')
