@@ -85,9 +85,10 @@ home-fairy/
 ## Commands
 ```bash
 # Development (from root)
-npm run dev              # Starts both client (:8000) and server (:3001)
-npm run dev:client       # Client only
-npm run dev:server       # Server only
+npm run dev              # The whole app on one port, $PORT (default 3001): Express serves the API and,
+                         # through Vite in middleware mode, the client with hot reload
+npm run dev:client       # Standalone Vite on :8000 proxying /api to :3001 (the Playwright suite runs its own on :8100)
+npm run dev:server       # Same as npm run dev; FAIRY_DEV_CLIENT=off serves the API only
 
 # Build
 npm run build            # Builds both client and server
@@ -136,7 +137,15 @@ OPENWEATHER_API=          # OpenWeather API key
 API_TIMEOUT=10000
 KASA_SIDECAR_URL=         # Kasa sidecar URL (default: http://127.0.0.1:3002)
 SONOS_API_URL=            # node-sonos-http-api URL (default: http://localhost:3003)
+DEV_ADMIN_EMAIL=          # Dev only: the admin made on a database with no users (default dev@home-fairy.test)
+DEV_ADMIN_PASSWORD=       # Dev only (default fairy-dev-password)
 ```
+
+### Development server
+Code Fairy starts `npm run dev` with one `PORT` per checkout, and its preview link (`https://<env>.fairy:<host port>`) opens the whole app. When `NODE_ENV` is not `production` the server also, at start (`server/src/lib/dev-setup.ts`):
+- creates or updates the Better Auth tables (production's were made once with `npx auth migrate`, and are left alone);
+- makes a dev admin when the database has no users at all, from `DEV_ADMIN_*` or the defaults above;
+- trusts sign-in from the page's own address (Origin matching Host or X-Forwarded-Host), besides the fixed list production uses.
 
 ## Key Concepts
 
