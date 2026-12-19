@@ -102,8 +102,8 @@ npx playwright test --config .testing/playwright.config.ts --reporter=list
 cd client && npx tsc --noEmit
 cd server && npx tsc --noEmit
 
-# Lint
-cd client && npx eslint .
+# Lint (oxlint; config in client/.oxlintrc.json)
+cd client && npm run lint
 
 # Deploy to Pi
 bash deploy-to-pi.sh
