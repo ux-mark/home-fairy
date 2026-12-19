@@ -256,7 +256,7 @@ DB="\${DB:-./data/thefairies.sqlite}"
 cd ~/home-fairy/server
 `
 
-const COUNT_JS = `
+export const COUNT_JS = `
 const Database = require('better-sqlite3')
 const db = new Database(process.argv[1], { readonly: true, fileMustExist: true })
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(r => r.name)
@@ -268,10 +268,42 @@ for (const t of tables) {
 console.log(JSON.stringify({ counts, columns }))
 `
 
+// The same counts in Python's own sqlite3, for the Pi, where the app's
+// better-sqlite3 build may not load under the Node that is installed.
+export const COUNT_PY = `
+import json, sqlite3, sys
+db = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+counts, columns = {}, {}
+for t in tables:
+    counts[t] = db.execute('SELECT COUNT(*) FROM "' + t.replace('"', '""') + '"').fetchone()[0]
+    columns[t] = [r[0] for r in db.execute("SELECT name FROM pragma_table_info(?)", (t,))]
+print(json.dumps({"counts": counts, "columns": columns}))
+`
+
+// A consistent online copy (the WAL's newest commits included), checked, and
+// made one plain file: a copy left in WAL mode grows -wal and -shm files
+// beside it whenever it is read, which the keep-5 tidy-up never removes.
+export const BACKUP_PY = `
+import sqlite3, sys
+src = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+dst.execute("PRAGMA journal_mode = DELETE")
+check = dst.execute("PRAGMA quick_check").fetchone()[0]
+dst.close()
+src.close()
+if check != "ok":
+    sys.exit("quick_check on the copy says: " + check)
+`
+
 function countOnPi(which) {
+  const file = which === 'live' ? '$DB' : which
   const out = onPi(`${PI_DB}
-if [ ! -f "${which === 'live' ? '$DB' : which}" ]; then echo '{"missing":true}'; exit 0; fi
-node -e '${COUNT_JS.replace(/'/g, "'\\''")}' "${which === 'live' ? '$DB' : which}"
+if [ ! -f "${file}" ]; then echo '{"missing":true}'; exit 0; fi
+python3 - "${file}" <<'PY'
+${COUNT_PY}
+PY
 `)
   return JSON.parse(out.trim().split('\n').pop())
 }
@@ -369,14 +401,17 @@ const phases = {
     rel.connection()
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
     const name = `thefairies-${stamp}-before-${short(rel.to)}.sqlite`
+    // Python's own sqlite3, not the app's better-sqlite3: the app's native
+    // build is exactly what may not load mid-release (release 7: Node had
+    // moved to 26 under a build for 22, and the copy silently never happened).
     const out = onPi(`${PI_DB}
 if [ ! -f "$DB" ]; then echo "NO_DATABASE $DB"; exit 0; fi
 mkdir -p data/backups
-node -e '
-  const Database = require("better-sqlite3")
-  const src = new Database(process.argv[1], { readonly: true, fileMustExist: true })
-  src.backup(process.argv[2]).then(() => { src.close() }, e => { console.error(e.message); process.exit(1) })
-' "$DB" "data/backups/${name}"
+if ! python3 - "$DB" "data/backups/${name}" 2>&1 <<'PY'
+${BACKUP_PY}
+PY
+then rm -f "data/backups/${name}"; echo "BACKUP_FAILED"; exit 0; fi
+if [ ! -s "data/backups/${name}" ]; then echo "BACKUP_FAILED: no file was written"; exit 0; fi
 ls -1t data/backups/thefairies-*.sqlite 2>/dev/null | tail -n +6 | xargs -r rm -f
 echo "SNAPSHOT server/data/backups/${name}"
 `)
@@ -385,6 +420,7 @@ echo "SNAPSHOT server/data/backups/${name}"
       rel.remember('snapshot', '')
       return
     }
+    if (out.includes('BACKUP_FAILED')) throw new Stop(`The snapshot on the Pi failed, so nothing was copied:\n${out.trim()}`)
     const onPiPath = out.match(/SNAPSHOT (\S+)/)?.[1]
     if (!onPiPath) throw new Stop(`The snapshot on the Pi did not finish:\n${out}`)
     const local = path.join(rel.snapshotsDir(), name)
