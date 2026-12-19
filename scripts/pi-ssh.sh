@@ -22,6 +22,8 @@
 #
 # - The owner's Mac, with no FAIRY_SSH_KEY set: his own ssh setup (key or
 #   password), to queen@192.168.10.201, exactly as deploy-to-pi.sh always did.
+#   PI_HOST=user@address sends it to another Pi instead (bog-witch, say). A
+#   Release ignores PI_HOST: its key names the one address it is for.
 #
 # Inside a Fairy environment there is no third way: without the run's key this
 # stops and says so, rather than waiting on a password nobody can type.
@@ -64,7 +66,8 @@ if [ -n "${FAIRY_SSH_KEY:-}" ]; then
 elif [ -e "$FAIRY_ENVIRONMENT_MARKER" ]; then
   die "no SSH key came with this run. The Pi is reached only with the short-lived key Docker Fairy makes for a Release or a production session: press Release, or open a production session from the conversation's menu. Nothing was sent to the Pi."
 else
-  TARGET="${FAIRY_SSH_TARGET:-$MAC_DEFAULT_TARGET}"
+  # PI_HOST picks another Pi from the Mac, e.g. PI_HOST=bog-witch@home-fairy.local.
+  TARGET="${PI_HOST:-${FAIRY_SSH_TARGET:-$MAC_DEFAULT_TARGET}}"
 fi
 
 cmd="${1:-}"
