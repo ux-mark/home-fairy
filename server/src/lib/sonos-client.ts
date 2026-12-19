@@ -59,6 +59,11 @@ export function composePlayMode(shuffle: boolean, repeat: RepeatMode): string {
   return repeat === 'all' ? 'REPEAT_ALL' : repeat === 'one' ? 'REPEAT_ONE' : 'NORMAL'
 }
 
+/** A text field from a speaker's answer: the library turns an empty one into `{}`. */
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
+}
+
 /** Parsed DIDL metadata, or undefined when the speaker sent none (or an unparsed string). */
 function asTrack(meta: Track | string | undefined): Track | undefined {
   return meta && typeof meta === 'object' ? meta : undefined
@@ -89,11 +94,12 @@ export function buildPlaybackState(read: {
 }): SonosPlaybackState {
   const track = asTrack(read.position.TrackMetaData)
   const media = asTrack(read.media.CurrentURIMetaData)
-  const uri = read.position.TrackURI ?? ''
-  const isRadio = RADIO_PREFIXES.some(p => (read.media.CurrentURI ?? '').startsWith(p) || uri.startsWith(p))
+  const uri = text(read.position.TrackURI)
+  const mediaUri = text(read.media.CurrentURI)
+  const isRadio = RADIO_PREFIXES.some(p => mediaUri.startsWith(p) || uri.startsWith(p))
   const isLineIn = uri.startsWith('x-rincon-stream:') || uri.startsWith('x-sonos-htastream:')
-  const duration = hmsToSeconds(read.position.TrackDuration)
-  const elapsed = hmsToSeconds(read.position.RelTime)
+  const duration = hmsToSeconds(text(read.position.TrackDuration))
+  const elapsed = hmsToSeconds(text(read.position.RelTime))
   const state = read.transportState === 'PLAYING' || read.transportState === 'PAUSED_PLAYBACK'
     || read.transportState === 'TRANSITIONING'
     ? read.transportState
@@ -101,12 +107,12 @@ export function buildPlaybackState(read: {
   return {
     playbackState: state,
     currentTrack: {
-      artist: track?.Artist ?? '',
-      title: track?.Title ?? (isRadio ? media?.Title ?? '' : ''),
-      album: track?.Album ?? '',
-      albumArtUri: track?.AlbumArtUri ?? media?.AlbumArtUri ?? '',
+      artist: text(track?.Artist),
+      title: text(track?.Title) || (isRadio ? text(media?.Title) : ''),
+      album: text(track?.Album),
+      albumArtUri: text(track?.AlbumArtUri) || text(media?.AlbumArtUri),
       type: isRadio ? 'radio' : isLineIn ? 'line_in' : 'track',
-      stationName: isRadio ? media?.Title ?? '' : undefined,
+      stationName: isRadio ? text(media?.Title) : undefined,
       uri,
     },
     volume: Number(read.volume) || 0,
@@ -116,7 +122,7 @@ export function buildPlaybackState(read: {
     elapsedTimeFormatted: secondsToHms(elapsed),
     duration: duration || undefined,
     durationFormatted: duration ? secondsToHms(duration) : undefined,
-    currentPlayMode: read.playMode || undefined,
+    currentPlayMode: text(read.playMode) || undefined,
   }
 }
 
@@ -495,10 +501,10 @@ class SonosClient {
       const items = await this.browseAll(device, 'FV:2')
       this.favouriteItems = items
       return items.map(item => ({
-        title: item.Title ?? '',
-        uri: item.TrackUri || undefined,
-        albumArtURI: item.AlbumArtUri || undefined,
-        contentClass: upnpClassOf(item.ResMD),
+        title: text(item.Title),
+        uri: text(item.TrackUri) || undefined,
+        albumArtURI: text(item.AlbumArtUri) || undefined,
+        contentClass: upnpClassOf(text(item.ResMD)),
       }))
     })
   }
@@ -520,28 +526,29 @@ class SonosClient {
   async playFavourite(speaker: string, name: string): Promise<void> {
     await this.run(`playFavourite(${speaker}, ${name})`, async () => {
       const wanted = name.trim().toLowerCase()
-      const find = () => this.favouriteItems.find(f => (f.Title ?? '').trim().toLowerCase() === wanted)
+      const find = () => this.favouriteItems.find(f => text(f.Title).trim().toLowerCase() === wanted)
       let favourite = find()
       if (!favourite) {
         await this.getFavourites()
         favourite = find()
       }
-      if (!favourite?.TrackUri) throw new SonosApiError(`No Sonos favourite called "${name}"`, 404)
+      const favUri = text(favourite?.TrackUri)
+      if (!favourite || !favUri) throw new SonosApiError(`No Sonos favourite called "${name}"`, 404)
 
       const { device, uuid } = await this.coordinatorOf(speaker)
       const av = device.AVTransportService
-      const metadata = escapeXml(favourite.ResMD ?? '')
-      const isContainer = favourite.TrackUri.startsWith('x-rincon-cpcontainer:')
-        || (upnpClassOf(favourite.ResMD) ?? '').includes('container')
+      const resMd = text(favourite.ResMD)
+      const metadata = escapeXml(resMd)
+      const isContainer = favUri.startsWith('x-rincon-cpcontainer:') || (upnpClassOf(resMd) ?? '').includes('container')
       if (isContainer) {
         await av.RemoveAllTracksFromQueue({ InstanceID: 0 })
         await av.AddURIToQueue({
-          InstanceID: 0, EnqueuedURI: favourite.TrackUri, EnqueuedURIMetaData: metadata,
+          InstanceID: 0, EnqueuedURI: favUri, EnqueuedURIMetaData: metadata,
           DesiredFirstTrackNumberEnqueued: 0, EnqueueAsNext: false,
         })
         await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: `x-rincon-queue:${uuid}#0`, CurrentURIMetaData: '' })
       } else {
-        await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: favourite.TrackUri, CurrentURIMetaData: metadata })
+        await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: favUri, CurrentURIMetaData: metadata })
       }
       await av.Play({ InstanceID: 0, Speed: '1' })
     })
@@ -628,13 +635,13 @@ class SonosClient {
       const { device } = await this.coordinatorOf(speaker)
       const items = await this.browseAll(device, 'Q:0')
       return items.map(item => {
-        const duration = hmsToSeconds(item.Duration)
+        const duration = hmsToSeconds(text(item.Duration))
         return {
-          title: item.Title ?? '',
-          artist: item.Artist ?? '',
-          album: item.Album ?? '',
-          albumArtUri: item.AlbumArtUri ?? '',
-          uri: item.TrackUri ?? '',
+          title: text(item.Title),
+          artist: text(item.Artist),
+          album: text(item.Album),
+          albumArtUri: text(item.AlbumArtUri),
+          uri: text(item.TrackUri),
           ...(duration ? { duration } : {}),
         }
       })
@@ -1181,12 +1188,12 @@ class SonosClient {
           const device = await this.anyDevice()
           const items = await this.browseAll(device, 'A:TRACKS')
           this.libraryCache = items.map(item => {
-            const seconds = hmsToSeconds(item.Duration)
+            const seconds = hmsToSeconds(text(item.Duration))
             return {
-              title: item.Title ?? '',
-              artist: item.Artist ?? '',
-              album: item.Album ?? '',
-              uri: item.TrackUri ?? '',
+              title: text(item.Title),
+              artist: text(item.Artist),
+              album: text(item.Album),
+              uri: text(item.TrackUri),
               ...(seconds ? { duration_ms: seconds * 1000 } : {}),
             }
           })
@@ -1392,7 +1399,7 @@ class SonosClient {
       })
       if (action !== 'now') return
       const media = await av.GetMediaInfo({ InstanceID: 0 })
-      if (!String(media.CurrentURI ?? '').startsWith('x-rincon-queue:')) {
+      if (!text(media.CurrentURI).startsWith('x-rincon-queue:')) {
         await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: `x-rincon-queue:${uuid}#0`, CurrentURIMetaData: '' })
       }
       await av.Seek({ InstanceID: 0, Unit: 'TRACK_NR', Target: String(added.FirstTrackNumberEnqueued) })

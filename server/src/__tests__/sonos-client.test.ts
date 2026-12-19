@@ -167,6 +167,22 @@ describe('buildPlaybackState', () => {
     assert.equal(state.currentTrack.title, '')
     assert.equal(state.mute, true)
   })
+
+  test('empty fields, which the library hands back as {}, read as empty', () => {
+    const empty = {} as unknown as string
+    const state = buildPlaybackState({
+      transportState: 'STOPPED',
+      position: { Track: 0, TrackDuration: empty, RelTime: empty, TrackURI: empty, TrackMetaData: {} },
+      media: { CurrentURI: empty, CurrentURIMetaData: {} },
+      playMode: 'NORMAL',
+      volume: 12,
+      mute: false,
+    })
+    assert.equal(state.currentTrack.uri, '')
+    assert.equal(state.currentTrack.type, 'track')
+    assert.equal(state.currentTrack.title, '')
+    assert.equal(state.elapsedTime, 0)
+  })
 })
 
 describe('zones and state', () => {
