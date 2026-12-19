@@ -202,6 +202,7 @@ Every device type has a dedicated detail route. Links to devices must use the co
 
 ## Pi Deployment
 - Repo location: ~/home-fairy
+- Node: 24.22.3 or later, the floor the server's dependencies set (`engines` in `server/package.json`; `deploy-to-pi.sh` stops before installing on anything older). 26 matches the development container and the server's Node types.
 - Process manager: PM2 (ecosystem.config.cjs)
 - Database: ~/home-fairy/server/data/thefairies.sqlite
 - External access: Cloudflare tunnel → home.thefairies.ie
