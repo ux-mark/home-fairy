@@ -537,3 +537,8 @@ Each Release uses a key Docker Fairy makes for that run, after your passkey, and
 - the commit the Pi runs.
 
 It runs from your Mac, or from an agent in a production session you open in Code Fairy.
+
+### Deploy to another Pi from the Mac
+**Status**: available
+
+`PI_HOST=bog-witch@home-fairy.local bash deploy-to-pi.sh` deploys to (or, with `--check`, checks) a Pi other than the queen Pi. The PM2 config finds the Sonos API in whichever user's home it runs from, so the same files serve every Pi. A Release from Code Fairy ignores `PI_HOST` and goes only to the address its key is for.
