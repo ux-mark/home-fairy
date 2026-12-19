@@ -3,10 +3,16 @@
 #
 #   scripts/pi-ssh.sh target                    print user@address
 #   scripts/pi-ssh.sh run -- <remote command>   run it on the Pi (stdin passes through)
-#   scripts/pi-ssh.sh put <local> <remote>      copy a file to the Pi (scp -O)
-#   scripts/pi-ssh.sh get <remote> <local>      copy a file from the Pi (scp -O)
+#   scripts/pi-ssh.sh put <local> <remote>      copy a file to the Pi
+#   scripts/pi-ssh.sh get <remote> <local>      copy a file from the Pi
 #
 # Remote paths are relative to the Pi user's home.
+#
+# Copies stream over a plain ssh command, never scp. The Pi's login shell
+# prints a line ("Agent pid …") at the start of every session, and scp's
+# protocol takes any such line for an error (release 7's snapshot). A copy
+# lands under a temporary name and is moved into place only once its sha256
+# matches the other end's.
 #
 # Two ways in:
 #
@@ -70,6 +76,18 @@ else
   TARGET="${PI_HOST:-${FAIRY_SSH_TARGET:-$MAC_DEFAULT_TARGET}}"
 fi
 
+# sha256 of a file, on whichever tool this machine has (shasum on macOS).
+local_sha() {
+  if command -v sha256sum > /dev/null 2>&1; then sha256sum -- "$1"; else shasum -a 256 -- "$1"; fi \
+    | awk '{print $1}'
+}
+# sha256 of a file on the Pi. The login shell may print first; only a hash
+# line counts.
+remote_sha() {
+  ssh "${SSH_OPTS[@]}" "$TARGET" "sha256sum -- $(printf %q "$1")" < /dev/null 2> /dev/null \
+    | grep -Eo '^[0-9a-f]{64}' | tail -n 1 || true
+}
+
 cmd="${1:-}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -85,15 +103,42 @@ case "$cmd" in
     ;;
   put)
     [ $# -eq 2 ] || die "put needs <local> <remote>."
-    status=0
-    scp -O -q "${SSH_OPTS[@]}" "$1" "$TARGET:$2" || status=$?
-    exit "$status"
+    [ -f "$1" ] || die "put: no file $1 here."
+    remote_part="$2.part.$$"
+    qpart="$(printf %q "$remote_part")"
+    # The login shell's chatter goes to our stdout, which nobody reads here.
+    ssh "${SSH_OPTS[@]}" "$TARGET" "cat > $qpart" < "$1" > /dev/null \
+      || die "put: couldn't write $remote_part on the Pi."
+    want="$(local_sha "$1")"
+    got="$(remote_sha "$remote_part")"
+    if [ -z "$want" ] || [ "$want" != "$got" ]; then
+      ssh "${SSH_OPTS[@]}" "$TARGET" "rm -f -- $qpart" < /dev/null > /dev/null || true
+      die "put: the copy on the Pi doesn't match $1 (sha256 ${want:-none} here, ${got:-none} there). $2 is unchanged."
+    fi
+    ssh "${SSH_OPTS[@]}" "$TARGET" "mv -f -- $qpart $(printf %q "$2")" < /dev/null > /dev/null \
+      || die "put: couldn't move $remote_part into place as $2."
     ;;
   get)
     [ $# -eq 2 ] || die "get needs <remote> <local>."
-    status=0
-    scp -O -q "${SSH_OPTS[@]}" "$TARGET:$1" "$2" || status=$?
-    exit "$status"
+    qremote="$(printf %q "$1")"
+    marker="PI-SSH-BEGIN-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+    raw="$(mktemp "$2.raw.XXXXXX")"
+    body="$(mktemp "$2.part.XXXXXX")"
+    trap 'rm -f "$raw" "$body"; cleanup' EXIT
+    # Whatever the login shell prints comes before the marker; the file
+    # follows it, byte for byte.
+    ssh "${SSH_OPTS[@]}" "$TARGET" \
+      "test -f $qremote || { echo 'no such file' >&2; exit 4; }; printf '\\n%s\\n' $marker; exec cat -- $qremote" \
+      < /dev/null > "$raw" || die "get: couldn't read $1 on the Pi."
+    at="$(grep -abo -m1 -- "$marker" "$raw" | head -n 1 | cut -d: -f1 || true)"
+    [ -n "$at" ] || die "get: the Pi's answer for $1 had no start marker. Nothing was kept."
+    tail -c "+$((at + ${#marker} + 2))" "$raw" > "$body"
+    want="$(remote_sha "$1")"
+    got="$(local_sha "$body")"
+    if [ -z "$want" ] || [ "$want" != "$got" ]; then
+      die "get: the copy of $1 doesn't match the Pi's (sha256 ${want:-none} there, ${got:-none} here). Nothing was kept."
+    fi
+    mv -f "$body" "$2"
     ;;
   *)
     die "usage: pi-ssh.sh target | run -- <command> | put <local> <remote> | get <remote> <local>"

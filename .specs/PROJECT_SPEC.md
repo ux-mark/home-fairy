@@ -225,7 +225,7 @@ Every device type has a dedicated detail route. Links to devices must use the co
 - Hubitat webhook: http://192.168.10.201:3001/hubitat
 
 ### Reaching the Pi
-- **Connection:** `scripts/pi-ssh.sh` is the only place that knows how to reach the Pi; `deploy-to-pi.sh` and the Release phases go through it.
+- **Connection:** `scripts/pi-ssh.sh` is the only place that knows how to reach the Pi; `deploy-to-pi.sh` and the Release phases go through it. Its file copies (`get`, `put`) stream over plain ssh rather than scp, because the Pi's login shell prints an "Agent pid …" line that scp's protocol takes for an error. Each copy is checked by sha256 before it replaces anything.
 - **From Code Fairy** (a Release, or a production session for checks): Docker Fairy's SSH host (docker-fairy #420) gives the run a key and certificate lasting minutes, signed by a CA the Pi trusts (`TrustedUserCAKeys`), in `FAIRY_SSH_TARGET`, `FAIRY_SSH_KEY`, `FAIRY_SSH_CERT` and `FAIRY_SSH_KNOWN_HOSTS`. They are written to a private temporary folder for one call, the host key is checked strictly, and nothing prompts. No key lives in the repo, a `.env` or the environment.
 - **Inside a Fairy environment with no key:** it refuses and says so. Nothing is sent.
 - **From the owner's Mac** with no `FAIRY_SSH_KEY` set: his own ssh setup, to `queen@192.168.10.201`, as before; `PI_HOST=user@address` sends it to another Pi (e.g. `PI_HOST=bog-witch@home-fairy.local bash deploy-to-pi.sh`). A Release ignores `PI_HOST`.
