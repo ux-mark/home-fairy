@@ -4,6 +4,7 @@ import { getAll, getOne, run, db } from '../db/index.js'
 import { hubitatClient, type HubitatDevice } from '../lib/hubitat-client.js'
 import { deviceHealthService } from '../lib/device-health-service.js'
 import { emit } from '../lib/socket.js'
+import { macFor, searchNetwork } from '../lib/fairy-discovery.js'
 import {
   BOARD_CODES,
   WAVE_MS,
@@ -285,6 +286,35 @@ function fairyClash(label: string | undefined, address: string | undefined, exce
   return errors
 }
 
+// GET /fairy-devices/discover — the Fairy Strips on the home network, and which are already added
+router.get('/fairy-devices/discover', async (_req: Request, res: Response) => {
+  try {
+    const found = await searchNetwork()
+    const added = getAll<{ id: number; label: string; attributes: string }>(
+      "SELECT id, label, attributes FROM hub_devices WHERE device_type = 'fairy'",
+    ).map(row => {
+      let attrs: Record<string, unknown> = {}
+      try { attrs = JSON.parse(row.attributes) } catch { attrs = {} }
+      return {
+        id: row.id,
+        label: row.label,
+        address: typeof attrs.IPAddress === 'string' ? attrs.IPAddress.toLowerCase() : null,
+        mac: typeof attrs.mac === 'string' ? attrs.mac : null,
+      }
+    })
+    res.json({
+      strips: found.map(strip => {
+        const match = added.find(d =>
+          (strip.mac && d.mac === strip.mac) || d.address === strip.address || d.address === strip.ip)
+        return { ...strip, existing: match ? { id: match.id, label: match.label } : null }
+      }),
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    res.status(500).json({ error: IS_PRODUCTION ? 'Internal server error' : msg })
+  }
+})
+
 // POST /fairy-devices/find — what answers at an address? Changes nothing on the board.
 router.post('/fairy-devices/find', async (req: Request, res: Response) => {
   const parsed = findSchema.safeParse(req.body)
@@ -319,7 +349,7 @@ router.post('/fairy-devices/wave', async (req: Request, res: Response) => {
 })
 
 // POST /fairy-devices — add a strip
-router.post('/fairy-devices', (req: Request, res: Response) => {
+router.post('/fairy-devices', async (req: Request, res: Response) => {
   try {
     const parsed = createFairySchema.safeParse(req.body)
     if (!parsed.success) {
@@ -340,7 +370,7 @@ router.post('/fairy-devices', (req: Request, res: Response) => {
     // Devices made here have negative ids, so a Hubitat sync never mistakes them for its own.
     const lowest = getOne<{ id: number | null }>('SELECT MIN(id) as id FROM hub_devices')?.id ?? 0
     const id = Math.min(lowest, 0) - 1
-    const attributes = { IPAddress: body.address, boardCode: body.boardCode, switch: 'off' }
+    const attributes: Record<string, unknown> = { IPAddress: body.address, boardCode: body.boardCode, switch: 'off' }
 
     db.transaction(() => {
       run(
@@ -356,6 +386,15 @@ router.post('/fairy-devices', (req: Request, res: Response) => {
       }
     })()
 
+    // Known by its MAC from now on, so Home Fairy can follow it if its address changes.
+    if (body.boardCode === 'strip') {
+      const mac = await macFor(body.address).catch(() => null)
+      if (mac) {
+        Object.assign(attributes, { mac })
+        run('UPDATE hub_devices SET attributes = ? WHERE id = ?', [JSON.stringify(attributes), id])
+      }
+    }
+
     emit('device:added', { deviceId: String(id), label: body.label })
     res.status(201).json({ id, label: body.label, device_type: 'fairy', attributes, room_name: body.room_name ?? null })
   } catch (err) {
@@ -365,7 +404,7 @@ router.post('/fairy-devices', (req: Request, res: Response) => {
 })
 
 // PATCH /fairy-devices/:id — change a strip's name, address or board code
-router.patch('/fairy-devices/:id', (req: Request, res: Response) => {
+router.patch('/fairy-devices/:id', async (req: Request, res: Response) => {
   try {
     const device = findFairyDeviceById(String(req.params.id))
     if (!device) {
@@ -385,10 +424,16 @@ router.patch('/fairy-devices/:id', (req: Request, res: Response) => {
     }
 
     const label = body.label ?? device.label
-    const attributes = {
+    const attributes: Record<string, unknown> = {
       ...device.attributes,
       ...(body.address ? { IPAddress: body.address } : {}),
       ...(body.boardCode ? { boardCode: body.boardCode } : {}),
+    }
+    // A new address may be a different strip: learn its MAC afresh.
+    if (body.address && body.address !== device.address) {
+      delete attributes.mac
+      const mac = await macFor(body.address).catch(() => null)
+      if (mac) attributes.mac = mac
     }
 
     db.transaction(() => {

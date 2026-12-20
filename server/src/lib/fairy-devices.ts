@@ -19,6 +19,8 @@ import { getOne, run } from '../db/index.js'
 import { fairyDeviceClient } from './fairy-device-client.js'
 import { fairyStripClient, type StripSetting } from './fairy-strip-client.js'
 import { deviceHealthService } from './device-health-service.js'
+import { macFor, searchNetwork } from './fairy-discovery.js'
+import { log } from './logger.js'
 
 export const BOARD_CODES = ['command', 'strip'] as const
 export type BoardCode = (typeof BOARD_CODES)[number]
@@ -149,6 +151,57 @@ async function recorded<T>(device: FairyDevice, action: () => Promise<T>): Promi
   }
 }
 
+// ── Following a strip whose address changed ─────────────────────────────────
+
+/** A network search is a few seconds of traffic: at most one per strip a minute. */
+export const FOLLOW_EVERY_MS = 60_000
+const lastFollow = new Map<number, number>()
+
+/** For tests: forget when each strip was last searched for. */
+export function resetFollowing(): void {
+  lastFollow.clear()
+}
+
+/** Note the strip's MAC once it has answered, so it can be found again if its address changes. */
+async function learnMac(device: FairyDevice): Promise<void> {
+  if (device.boardCode !== 'strip' || !device.address || typeof device.attributes.mac === 'string') return
+  const mac = await macFor(device.address).catch(() => null)
+  if (mac) saveState(device, { mac })
+}
+
+/**
+ * Search the network for a strip known by its MAC. When it answers somewhere
+ * new, save that address and return it.
+ */
+export async function followStrip(device: FairyDevice): Promise<string | null> {
+  const mac = typeof device.attributes.mac === 'string' ? device.attributes.mac : null
+  if (device.boardCode !== 'strip' || !mac) return null
+  const now = Date.now()
+  if (now - (lastFollow.get(device.id) ?? 0) < FOLLOW_EVERY_MS) return null
+  lastFollow.set(device.id, now)
+  const found = (await searchNetwork()).find(s => s.mac === mac)
+  if (!found || found.address === device.address) return null
+  log(`Fairy Strip ${device.label} moved from ${device.address} to ${found.address}`)
+  run("UPDATE hub_devices SET device_name = ? WHERE id = ?", [found.address, device.id])
+  saveState(device, { IPAddress: found.address })
+  device.address = found.address
+  return found.address
+}
+
+/** Reach a micro-devices strip, following it once if it has moved. */
+async function onStrip<T>(device: FairyDevice, act: (address: string) => Promise<T>): Promise<T> {
+  const address = requireAddress(device)
+  try {
+    const result = await act(address)
+    await learnMac(device)
+    return result
+  } catch (err) {
+    const moved = await followStrip(device).catch(() => null)
+    if (!moved) throw err
+    return act(moved)
+  }
+}
+
 export interface FairyResult {
   /** What the device said, where it says anything (the strip does). */
   message?: string
@@ -199,7 +252,7 @@ export const fairyDevices = {
       const brightness = Math.max(0, Math.min(100, Math.round(options.brightness ?? 100)))
       if (device.boardCode === 'strip') {
         const setting = stripSettingFor(device, options)
-        const reply = await fairyStripClient.set(address, setting)
+        const reply = await onStrip(device, at => fairyStripClient.set(at, setting))
         saveState(device, { switch: 'on', level: 'bright' in setting ? setting.bright : brightness, lastSetting: setting })
         return { message: reply.message, limited: reply.limited }
       }
@@ -214,7 +267,7 @@ export const fairyDevices = {
     const address = requireAddress(device)
     return recorded(device, async () => {
       if (device.boardCode === 'strip') {
-        const reply = await fairyStripClient.turnOff(address)
+        const reply = await onStrip(device, at => fairyStripClient.turnOff(at))
         saveState(device, { switch: 'off' })
         return { message: reply.message, limited: false }
       }
@@ -233,7 +286,7 @@ export const fairyDevices = {
   async ping(device: FairyDevice): Promise<void> {
     const address = requireAddress(device)
     if (device.boardCode === 'strip') {
-      await fairyStripClient.ping(address)
+      await onStrip(device, at => fairyStripClient.ping(at))
       return
     }
     // The older board code has no known read-only route; any HTTP answer at all

@@ -49,9 +49,9 @@ export function stripQuery(setting: StripSetting): string {
   return params.toString()
 }
 
-async function get<T>(address: string, pathAndQuery: string): Promise<T> {
+async function get<T>(address: string, pathAndQuery: string, timeout = TIMEOUT_MS): Promise<T> {
   try {
-    const res = await axios.get<T>(`http://${address}${pathAndQuery}`, { timeout: TIMEOUT_MS })
+    const res = await axios.get<T>(`http://${address}${pathAndQuery}`, { timeout })
     return res.data
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error)
@@ -77,8 +77,8 @@ export const fairyStripClient = {
   },
 
   /** A /set with no type changes nothing and answers in JSON: a safe way to see the board is there. */
-  async ping(address: string): Promise<void> {
-    const reply = await get<Partial<StripReply>>(address, '/set')
+  async ping(address: string, timeout = TIMEOUT_MS): Promise<void> {
+    const reply = await get<Partial<StripReply>>(address, '/set', timeout)
     if (!reply || typeof reply.message !== 'string') {
       throw new Error(`Fairy Strip at ${address} gave an unexpected reply`)
     }

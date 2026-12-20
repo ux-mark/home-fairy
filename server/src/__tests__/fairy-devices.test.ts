@@ -18,7 +18,8 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fairy-devices-test-'))
 process.env.FAIRY_DB_PATH = path.join(tmpDir, 'test.sqlite')
 
 const { initDb, db, run, getOne } = await import('../db/index.js')
-const { fairyDevices, findFairyDeviceById, normaliseAddress, hexToRgb } = await import('../lib/fairy-devices.js')
+const { fairyDevices, findFairyDeviceById, normaliseAddress, hexToRgb, resetFollowing } = await import('../lib/fairy-devices.js')
+const { subnetHosts, readArp, scanForStrips, useDiscoveryDeps } = await import('../lib/fairy-discovery.js')
 const { stripQuery } = await import('../lib/fairy-strip-client.js')
 const { default: hubitatRouter } = await import('../routes/hubitat.js')
 
@@ -83,6 +84,9 @@ beforeEach(() => {
   run('DELETE FROM hub_devices')
   run('DELETE FROM device_rooms')
   run('DELETE FROM device_health')
+  // No test ever scans a real network: by default nothing is found.
+  useDiscoveryDeps({ staticHosts: () => [], scanHosts: () => [], readArp: async () => new Map(), lookup: async host => host, reverse: async () => null })
+  resetFollowing()
 })
 
 after(() => {
@@ -317,5 +321,119 @@ describe('adding and editing strips', () => {
     run("INSERT INTO hub_devices (id, label, device_type) VALUES (42, 'Lamp', 'switch')")
     const res = await call('PATCH', '/api/hubitat/fairy-devices/42', { boardCode: 'strip' })
     assert.equal(res.status, 404)
+  })
+})
+
+describe('finding strips on the network', () => {
+  test('the scan covers every other address on each of the Pi’s private networks', () => {
+    const hosts = subnetHosts({
+      wlan0: [{ address: '192.168.50.2', family: 'IPv4', internal: false } as never],
+      lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true } as never],
+      tun0: [{ address: '100.64.0.7', family: 'IPv4', internal: false } as never],
+    })
+    assert.equal(hosts.length, 253)
+    assert.ok(hosts.includes('192.168.50.101'))
+    assert.ok(!hosts.includes('192.168.50.2'), 'not the Pi itself')
+    assert.ok(!hosts.some(h => h.startsWith('100.64.')), 'not a public or carrier network')
+  })
+
+  test('MACs come from the neighbour table, leaving out incomplete entries', async () => {
+    const file = path.join(tmpDir, 'arp')
+    fs.writeFileSync(file, [
+      'IP address       HW type     Flags       HW address            Mask     Device',
+      '192.168.50.101   0x1         0x2         28:CD:C1:0A:BB:01     *        wlan0',
+      '192.168.50.102   0x1         0x0         00:00:00:00:00:00     *        wlan0',
+    ].join('\n'))
+    assert.deepEqual([...(await readArp(file))], [['192.168.50.101', '28:cd:c1:0a:bb:01']])
+  })
+
+  test('a strip found by IP is named by reverse DNS and known by its MAC', async () => {
+    const found = await scanForStrips({
+      staticHosts: () => ['10.0.0.9:8080'],
+      scanHosts: () => ['10.0.0.5', '10.0.0.6', '10.0.0.7'],
+      isStrip: async address => ['10.0.0.6', '10.0.0.9:8080'].includes(address),
+      reverse: async ip => (ip === '10.0.0.6' ? 'work-strip.fairy' : null),
+      lookup: async host => host,
+      readArp: async () => new Map([['10.0.0.6', 'aa:bb:cc:00:00:06']]),
+    })
+    assert.deepEqual(found, [
+      { address: '10.0.0.9:8080', ip: '10.0.0.9', hostname: null, mac: null },
+      { address: 'work-strip.fairy', ip: '10.0.0.6', hostname: 'work-strip.fairy', mac: 'aa:bb:cc:00:00:06' },
+    ])
+  })
+
+  test('discover lists what answered and says which are already added', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: 'old-name.fairy', boardCode: 'strip', mac: 'aa:bb:cc:00:00:06' })
+    useDiscoveryDeps({
+      staticHosts: () => [],
+      scanHosts: () => ['10.0.0.6', '10.0.0.7'],
+      isStrip: async () => true,
+      reverse: async () => null,
+      lookup: async host => host,
+      readArp: async () => new Map([['10.0.0.6', 'aa:bb:cc:00:00:06']]),
+    })
+    const res = await call('GET', '/api/hubitat/fairy-devices/discover')
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.strips, [
+      { address: '10.0.0.6', ip: '10.0.0.6', hostname: null, mac: 'aa:bb:cc:00:00:06', existing: { id: -1, label: 'Work strip' } },
+      { address: '10.0.0.7', ip: '10.0.0.7', hostname: null, mac: null, existing: null },
+    ])
+  })
+})
+
+describe('following a strip whose address changed', () => {
+  test('a strip that has answered is known by its MAC from then on', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    useDiscoveryDeps({ readArp: async () => new Map([['127.0.0.1', 'aa:bb:cc:00:00:01']]) })
+    await fairyDevices.turnOff(findFairyDeviceById(-1)!)
+    assert.equal(attributesOf(-1).mac, 'aa:bb:cc:00:00:01')
+  })
+
+  test('when it stops answering, Home Fairy finds it by MAC, carries on there and remembers the new address', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: '127.0.0.1:1', boardCode: 'strip', mac: 'aa:bb:cc:00:00:01' })
+    useDiscoveryDeps({
+      staticHosts: () => [boardAddress],
+      scanHosts: () => [],
+      reverse: async () => null,
+      readArp: async () => new Map([['127.0.0.1', 'aa:bb:cc:00:00:01']]),
+    })
+    const result = await fairyDevices.turnOn(findFairyDeviceById(-1)!, { pattern: 'colour', colour: '#ff0000', brightness: 50 })
+    assert.equal(result.message, 'Colour on at 40% brightness')
+    assert.deepEqual(seen.map(s => s.url), ['/set', '/set?type=rgb&r=255&g=0&b=0&bright=50'], 'a search, then the command at the new address')
+    assert.equal(findFairyDeviceById(-1)!.address, boardAddress)
+    const health = getOne<{ consecutive_failures: number }>("SELECT consecutive_failures FROM device_health WHERE device_type = 'hub' AND device_id = '-1'")
+    assert.ok(!health || health.consecutive_failures === 0, 'a strip that was found is not a failure')
+  })
+
+  test('a different strip at the new address is never mistaken for it', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: '127.0.0.1:1', boardCode: 'strip', mac: 'aa:bb:cc:00:00:01' })
+    useDiscoveryDeps({
+      staticHosts: () => [boardAddress],
+      scanHosts: () => [],
+      reverse: async () => null,
+      readArp: async () => new Map([['127.0.0.1', 'aa:bb:cc:00:00:99']]),
+    })
+    await assert.rejects(fairyDevices.turnOff(findFairyDeviceById(-1)!))
+    assert.equal(findFairyDeviceById(-1)!.address, '127.0.0.1:1')
+  })
+
+  test('the network is searched at most once a minute for a strip that is simply off', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: '127.0.0.1:1', boardCode: 'strip', mac: 'aa:bb:cc:00:00:01' })
+    let searches = 0
+    useDiscoveryDeps({
+      staticHosts: () => [],
+      scanHosts: () => { searches++; return [] },
+      readArp: async () => new Map(),
+    })
+    await assert.rejects(fairyDevices.turnOff(findFairyDeviceById(-1)!))
+    await assert.rejects(fairyDevices.turnOff(findFairyDeviceById(-1)!))
+    assert.equal(searches, 1)
+  })
+
+  test('changing a strip’s address forgets the old MAC', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: '10.0.0.6', boardCode: 'strip', mac: 'aa:bb:cc:00:00:06' })
+    const res = await call('PATCH', '/api/hubitat/fairy-devices/-1', { address: 'hall-strip.fairy' })
+    assert.equal(res.status, 200)
+    assert.equal(attributesOf(-1).mac, undefined)
   })
 })
