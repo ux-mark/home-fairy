@@ -488,7 +488,7 @@ function NetworkStrips({
       <button
         type="button"
         onClick={onTypeAddress}
-        className="text-body min-h-[44px] text-left text-sm underline-offset-2 hover:text-[var(--text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+        className="min-h-[44px] text-left text-sm font-medium text-fairy-400 transition-colors hover:text-fairy-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
       >
         Enter an address instead, for an older DotStar strip or one not listed
       </button>
@@ -601,7 +601,7 @@ export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: numb
               <button
                 type="button"
                 onClick={() => { setMode('network'); setErrors({}) }}
-                className="text-body min-h-[44px] text-left text-sm underline-offset-2 hover:text-[var(--text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+                className="min-h-[44px] text-left text-sm font-medium text-fairy-400 transition-colors hover:text-fairy-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
               >
                 Back to strips on your network
               </button>
