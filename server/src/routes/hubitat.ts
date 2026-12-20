@@ -269,11 +269,11 @@ function fieldErrors(err: z.ZodError): Record<string, string> {
 function fairyClash(label: string | undefined, address: string | undefined, exceptId?: number): Record<string, string> {
   const errors: Record<string, string> = {}
   if (label) {
-    const taken = getOne<{ id: number }>(
-      'SELECT id FROM hub_devices WHERE lower(label) = lower(?) AND id != ?',
+    const taken = getOne<{ label: string }>(
+      'SELECT label FROM hub_devices WHERE lower(label) = lower(?) AND id != ?',
       [label, exceptId ?? 0],
     )
-    if (taken) errors.label = `There's already a device called ${label}. Pick another name.`
+    if (taken) errors.label = `There's already a device called ${taken.label}. Pick another name.`
   }
   if (address) {
     const taken = getOne<{ label: string }>(
@@ -292,8 +292,14 @@ router.post('/fairy-devices/find', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'Validation failed', fields: fieldErrors(parsed.error) })
     return
   }
-  const boardCode = await detectBoardCode(parsed.data.address)
-  res.json({ address: parsed.data.address, found: boardCode !== null, boardCode })
+  const address = parsed.data.address
+  const boardCode = await detectBoardCode(address)
+  // A strip already in Home Fairy at this address, so the form can say so before Add.
+  const existing = getOne<{ id: number; label: string }>(
+    "SELECT id, label FROM hub_devices WHERE device_type = 'fairy' AND lower(json_extract(attributes, '$.IPAddress')) = ?",
+    [address],
+  ) ?? null
+  res.json({ address, found: boardCode !== null, boardCode, existing })
 })
 
 // POST /fairy-devices/wave — a three-second hello, so the owner can see which strip it is.

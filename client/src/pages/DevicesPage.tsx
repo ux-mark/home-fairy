@@ -1139,7 +1139,15 @@ export default function DevicesPage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center justify-end gap-3">
-        <AddFairyStripDialog onAdded={() => { setSearch(''); setFilter('fairy') }} />
+        <AddFairyStripDialog
+          onAdded={device => {
+            // Show the new strip: the Fairy filter, with its group open.
+            setSearch('')
+            setFilter('fairy')
+            const group = groupMode === 'type' ? 'fairy' : device.room_name ?? '__unassigned'
+            setOpenGroups(prev => new Set(prev).add(group))
+          }}
+        />
         <button
           onClick={() => {
             queryClient.invalidateQueries({ queryKey: ['lifx', 'lights'] })

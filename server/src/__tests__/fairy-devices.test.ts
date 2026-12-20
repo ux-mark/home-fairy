@@ -228,7 +228,7 @@ test('a fairy device can be assigned to a room', async () => {
 describe('adding and editing strips', () => {
   test('find tells a micro-devices strip from the older code, and from nothing at all', async () => {
     const strip = await call('POST', '/api/hubitat/fairy-devices/find', { address: boardAddress })
-    assert.deepEqual(strip.body, { address: boardAddress, found: true, boardCode: 'strip' })
+    assert.deepEqual(strip.body, { address: boardAddress, found: true, boardCode: 'strip', existing: null })
 
     const older = http.createServer((_req, res) => { res.statusCode = 404; res.end('Not found') })
     const olderAddress = `127.0.0.1:${await listen(older)}`
@@ -240,7 +240,13 @@ describe('adding and editing strips', () => {
     }
 
     const none = await call('POST', '/api/hubitat/fairy-devices/find', { address: '127.0.0.1:1' })
-    assert.deepEqual(none.body, { address: '127.0.0.1:1', found: false, boardCode: null })
+    assert.deepEqual(none.body, { address: '127.0.0.1:1', found: false, boardCode: null, existing: null })
+  })
+
+  test('find names a strip already in Home Fairy at that address', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    const res = await call('POST', '/api/hubitat/fairy-devices/find', { address: boardAddress })
+    assert.deepEqual(res.body.existing, { id: -1, label: 'Work strip' })
   })
 
   test('find refuses an address the server could not use, with the reason under the field', async () => {
@@ -276,7 +282,7 @@ describe('adding and editing strips', () => {
     const res = await call('POST', '/api/hubitat/fairy-devices', { label: 'work STRIP', address: 'work-strip.fairy', boardCode: 'strip' })
     assert.equal(res.status, 409)
     const fields = res.body.fields as Record<string, string>
-    assert.match(fields.label, /already a device called/)
+    assert.equal(fields.label, "There's already a device called Work strip. Pick another name.")
     assert.match(fields.address, /Work strip already uses work-strip\.fairy/)
   })
 

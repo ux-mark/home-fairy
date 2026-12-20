@@ -10,6 +10,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { AlertCircle, CheckCircle2, Loader2, Plus, Sparkles, SunDim } from 'lucide-react'
 import { api, apiFieldErrors, type FairyBoardCode, type HubDevice } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -67,6 +68,8 @@ interface FieldsProps {
   onFound?: (result: { address: string; boardCode: FairyBoardCode }) => void
   /** The address already saved (edit), which needs no looking for until it changes. */
   savedAddress?: string
+  /** The device being edited, so finding its own address doesn't count as already in use. */
+  deviceId?: number
 }
 
 /** Address (with finding and Wave hello), name and board code: shared by Add and Edit. */
@@ -81,10 +84,12 @@ export function FairyStripFields({
   onErrorsChange,
   onFound,
   savedAddress,
+  deviceId,
 }: FieldsProps) {
   const id = useId()
   const [find, setFind] = useState<FindState>({ kind: 'idle' })
   const [wave, setWave] = useState<WaveState>('idle')
+  const [existing, setExisting] = useState<{ id: number; label: string } | null>(null)
   const lastLooked = useRef<string | null>(savedAddress ?? null)
   const waveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -95,10 +100,12 @@ export function FairyStripFields({
     if (!wanted || (!force && wanted === lastLooked.current)) return
     lastLooked.current = wanted
     setWave('idle')
+    setExisting(null)
     setFind({ kind: 'looking', address: wanted })
     try {
       const result = await api.hubitat.findFairyStrip(wanted)
       if (lastLooked.current !== wanted) return // the owner has moved on to another address
+      setExisting(result.existing && result.existing.id !== deviceId ? result.existing : null)
       if (result.found && result.boardCode) {
         setFind({ kind: 'found', address: result.address, boardCode: result.boardCode })
         onFound?.({ address: result.address, boardCode: result.boardCode })
@@ -221,6 +228,20 @@ export function FairyStripFields({
               </div>
             </div>
           )}
+          {existing && find.kind !== 'looking' && (
+            <p className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-heading">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+              <span>
+                This strip is already in Home Fairy as {existing.label}.{' '}
+                <Link
+                  to={`/devices/${existing.id}`}
+                  className="font-medium text-fairy-400 underline-offset-2 hover:underline"
+                >
+                  Open {existing.label}
+                </Link>
+              </span>
+            </p>
+          )}
           {find.kind === 'missing' && (
             <p className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-heading">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
@@ -285,7 +306,9 @@ export function FairyStripFields({
           <p className="text-caption mt-1 text-xs">
             {find.kind === 'found'
               ? 'Chosen for you from what answered.'
-              : 'Chosen for you once Home Fairy finds the strip.'}
+              : savedAddress
+                ? 'Change this when the strip moves to new code. Find strip checks which code it runs now.'
+                : 'Chosen for you once Home Fairy finds the strip.'}
           </p>
         )}
       </fieldset>
@@ -294,7 +317,7 @@ export function FairyStripFields({
 }
 
 /** "Add fairy strip": a button and its dialog. */
-export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: number; label: string }) => void }) {
+export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: number; label: string; room_name: string | null }) => void }) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const roomId = useId()
@@ -504,6 +527,7 @@ export function FairyStripSettings({ device }: { device: HubDevice }) {
           onErrorsChange={setErrors}
           onFound={({ boardCode: code }) => setBoardCode(code)}
           savedAddress={savedAddress}
+          deviceId={device.id}
         />
         {errors.form && (
           <p role="alert" className="flex items-start gap-1.5 text-sm text-red-400">

@@ -1708,7 +1708,13 @@ export const api = {
       ),
     /** What answers at an address, without changing anything on the board. */
     findFairyStrip: (address: string) =>
-      fetchApi<{ address: string; found: boolean; boardCode: FairyBoardCode | null }>('/hubitat/fairy-devices/find', {
+      fetchApi<{
+        address: string
+        found: boolean
+        boardCode: FairyBoardCode | null
+        /** A fairy device already in Home Fairy at this address. */
+        existing: { id: number; label: string } | null
+      }>('/hubitat/fairy-devices/find', {
         method: 'POST',
         body: JSON.stringify({ address }),
       }),
