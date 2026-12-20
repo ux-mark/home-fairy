@@ -192,3 +192,11 @@ export async function macFor(address: string, given?: Pick<DiscoveryDeps, 'readA
   const arp = await (deps.readArp ?? (() => readArp()))()
   return arp.get(ip) ?? null
 }
+
+/** "ip" or "ip:port" for an address, so a name and an IP for the same strip compare equal. */
+export async function endpointOf(address: string, given?: Pick<DiscoveryDeps, 'lookup'>): Promise<string | null> {
+  const deps = given ?? defaults
+  const { host, port } = splitPort(address)
+  const ip = await (deps.lookup ?? lookup)(host)
+  return ip ? (port ? `${ip}:${port}` : ip) : null
+}

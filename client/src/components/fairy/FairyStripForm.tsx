@@ -11,7 +11,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { AlertCircle, CheckCircle2, Loader2, Plus, Sparkles, SunDim } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Loader2, Plus, Search, Sparkles, SunDim } from 'lucide-react'
 import { api, apiFieldErrors, type FairyBoardCode, type HubDevice } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/useToast'
@@ -70,6 +70,8 @@ interface FieldsProps {
   savedAddress?: string
   /** The device being edited, so finding its own address doesn't count as already in use. */
   deviceId?: number
+  /** False for a strip found on the network: its address and board code are already known. */
+  showAddressAndCode?: boolean
 }
 
 /** Address (with finding and Wave hello), name and board code: shared by Add and Edit. */
@@ -85,6 +87,7 @@ export function FairyStripFields({
   onFound,
   savedAddress,
   deviceId,
+  showAddressAndCode = true,
 }: FieldsProps) {
   const id = useId()
   const [find, setFind] = useState<FindState>({ kind: 'idle' })
@@ -141,7 +144,7 @@ export function FairyStripFields({
   return (
     <div className="space-y-5">
       {/* Address first: everything else can be worked out from it */}
-      <div>
+      {showAddressAndCode && <div>
         <label htmlFor={`${id}-address`} className="text-heading mb-1.5 block text-sm">Address</label>
         <div className="flex flex-wrap gap-2">
           <input
@@ -252,7 +255,7 @@ export function FairyStripFields({
             </p>
           )}
         </div>
-      </div>
+      </div>}
 
       <div>
         <label htmlFor={`${id}-label`} className="text-heading mb-1.5 block text-sm">Name</label>
@@ -285,7 +288,7 @@ export function FairyStripFields({
         )}
       </div>
 
-      <fieldset>
+      {showAddressAndCode && <fieldset>
         <legend className="text-heading mb-1.5 block text-sm">Board code</legend>
         <CardRadioGroup
           name={`${id}-board-code`}
@@ -311,8 +314,185 @@ export function FairyStripFields({
                 : 'Chosen for you once Home Fairy finds the strip.'}
           </p>
         )}
-      </fieldset>
+      </fieldset>}
     </div>
+  )
+}
+
+type FoundStrip = Awaited<ReturnType<typeof api.hubitat.discoverFairyStrips>>['strips'][number]
+
+/** How a strip found on the network shows: its DNS name where it has one, else "Fairy Strip". */
+function foundTitle(strip: FoundStrip): string {
+  return strip.hostname ?? 'Fairy Strip'
+}
+
+/** The line under it: where it answered, with the port when it isn't the usual one. */
+function foundWhere(strip: FoundStrip): string {
+  const port = strip.address.includes(':') ? strip.address.slice(strip.address.lastIndexOf(':')) : ''
+  return `${strip.ip}${port}`
+}
+
+/**
+ * The Fairy Strips on the network. Picking one is all it takes: its address,
+ * board code and a name come with it. Each has its own Wave hello, so the
+ * owner can tell which is which before choosing.
+ */
+function NetworkStrips({
+  selected,
+  onSelect,
+  onTypeAddress,
+}: {
+  selected: FoundStrip | null
+  onSelect: (strip: FoundStrip) => void
+  onTypeAddress: () => void
+}) {
+  const [waves, setWaves] = useState<Record<string, WaveState>>({})
+  const { data, isFetching, isError, refetch } = useQuery({
+    queryKey: ['hubitat', 'fairy-devices', 'discover'],
+    queryFn: api.hubitat.discoverFairyStrips,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+  const strips = data?.strips ?? []
+  const fresh = strips.filter(s => !s.existing)
+  const added = strips.filter(s => s.existing)
+
+  async function wave(strip: FoundStrip) {
+    setWaves(w => ({ ...w, [strip.address]: 'waving' }))
+    try {
+      await api.hubitat.waveFairyStrip(strip.address, 'strip')
+      setWaves(w => ({ ...w, [strip.address]: 'waved' }))
+    } catch {
+      setWaves(w => ({ ...w, [strip.address]: 'failed' }))
+    }
+  }
+
+  return (
+    <section aria-labelledby="network-strips-heading" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="network-strips-heading" className="text-heading text-sm font-medium">Strips on your network</h3>
+        {!isFetching && (
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            className="min-h-[44px] rounded-lg px-2 text-sm font-medium text-fairy-400 transition-colors hover:text-fairy-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+          >
+            Search again
+          </button>
+        )}
+      </div>
+
+      <div aria-live="polite">
+        {isFetching ? (
+          <p className="text-body flex items-start gap-2 rounded-lg border border-[var(--border-secondary)] p-3 text-sm">
+            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-fairy-400 motion-reduce:animate-none" aria-hidden="true" />
+            <span>Looking for strips on your network… This takes a few seconds.</span>
+          </p>
+        ) : isError ? (
+          <p className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-heading">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+            <span>Home Fairy couldn’t search the network just now. Search again, or enter the strip’s address.</span>
+          </p>
+        ) : fresh.length === 0 ? (
+          <p className="text-body flex items-start gap-2 rounded-lg border border-dashed border-[var(--border-secondary)] p-3 text-sm">
+            <Search className="text-caption mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              {added.length > 0
+                ? 'Every strip that answered is already in Home Fairy.'
+                : 'No strips answered.'}{' '}
+              Check a new strip is plugged in and on Wi-Fi, then search again.
+            </span>
+          </p>
+        ) : (
+          <div role="radiogroup" aria-label="Strips on your network" className="space-y-2">
+            {fresh.map(strip => {
+              const isSelected = selected?.address === strip.address
+              const waveState = waves[strip.address] ?? 'idle'
+              return (
+                <div
+                  key={strip.address}
+                  className={cn(
+                    'rounded-lg border transition-colors',
+                    isSelected ? 'border-fairy-500 bg-fairy-500/10' : 'border-[var(--border-secondary)] bg-[var(--bg-secondary)]',
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-2 p-2">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => onSelect(strip)}
+                      className="flex min-h-[44px] min-w-0 flex-1 basis-40 items-center gap-3 rounded-md px-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
+                          isSelected ? 'bg-fairy-500/20' : 'bg-[var(--bg-tertiary)]',
+                        )}
+                      >
+                        {isSelected
+                          ? <CheckCircle2 className="h-4 w-4 text-fairy-400" />
+                          : <Sparkles className="text-caption h-4 w-4" />}
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="text-heading break-words text-sm font-medium">{foundTitle(strip)}</span>
+                        <span className="text-caption text-xs">{foundWhere(strip)}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void wave(strip)}
+                      disabled={waveState === 'waving'}
+                      aria-label={`Wave hello from ${foundTitle(strip)} at ${foundWhere(strip)}`}
+                      className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg bg-fairy-500/15 px-3 py-2 text-sm font-medium text-fairy-400 transition-colors hover:bg-fairy-500/25 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+                    >
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      {waveState === 'waving' ? 'Waving…' : waveState === 'waved' ? 'Wave again' : 'Wave hello'}
+                    </button>
+                  </div>
+                  {(waveState === 'waved' || waveState === 'failed') && (
+                    <p className="text-caption px-3 pb-2 text-xs">
+                      {waveState === 'waved'
+                        ? 'A rainbow for three seconds. Is this the strip you meant?'
+                        : 'It didn’t answer that time. Try again in a moment.'}
+                    </p>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {added.length > 0 && !isFetching && (
+        <div>
+          <p className="text-caption mb-1 text-xs">Already in Home Fairy</p>
+          <ul className="space-y-1">
+            {added.map(strip => (
+              <li key={strip.address}>
+                <Link
+                  to={`/devices/${strip.existing!.id}`}
+                  className="text-body flex min-h-[44px] items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-[var(--bg-tertiary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+                >
+                  <span className="break-words">{strip.existing!.label}</span>
+                  <span className="text-caption shrink-0 text-xs">{strip.hostname ?? foundWhere(strip)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={onTypeAddress}
+        className="text-body min-h-[44px] text-left text-sm underline-offset-2 hover:text-[var(--text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+      >
+        Enter an address instead, for an older DotStar strip or one not listed
+      </button>
+    </section>
   )
 }
 
@@ -322,6 +502,8 @@ export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: numb
   const { toast } = useToast()
   const roomId = useId()
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<'network' | 'address'>('network')
+  const [picked, setPicked] = useState<FoundStrip | null>(null)
   const [address, setAddress] = useState('')
   const [label, setLabel] = useState('')
   const [labelTouched, setLabelTouched] = useState(false)
@@ -332,6 +514,8 @@ export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: numb
   const { data: rooms } = useQuery({ queryKey: ['rooms'], queryFn: api.rooms.getAll, enabled: open })
 
   function reset() {
+    setMode('network')
+    setPicked(null)
     setAddress('')
     setLabel('')
     setLabelTouched(false)
@@ -340,12 +524,18 @@ export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: numb
     setErrors({})
   }
 
+  /** A name from the strip's network name, unless the owner has typed one. */
+  function suggestName(from: string) {
+    if (labelTouched && label.trim()) return
+    setLabel(nameFromAddress(from))
+  }
+
   const addMutation = useMutation({
     mutationFn: () =>
       api.hubitat.addFairyStrip({
         label: label.trim(),
-        address: address.trim(),
-        boardCode: boardCode!,
+        address: mode === 'network' ? picked!.address : address.trim(),
+        boardCode: mode === 'network' ? 'strip' : boardCode!,
         ...(roomName ? { room_name: roomName } : {}),
       }),
     onSuccess: device => {
@@ -363,12 +553,17 @@ export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: numb
 
   function submit() {
     const next: StripFieldErrors = {}
-    if (!address.trim()) next.address = 'Enter the strip’s address, like work-strip.fairy'
+    if (mode === 'network' && !picked) next.form = 'Choose a strip from the list, or enter its address instead.'
+    if (mode === 'address' && !address.trim()) next.address = 'Enter the strip’s address, like work-strip.fairy'
     if (!label.trim()) next.label = 'Give the strip a name'
-    if (!boardCode) next.boardCode = 'Choose which code the strip runs'
+    if (mode === 'address' && !boardCode) next.boardCode = 'Choose which code the strip runs'
     setErrors(next)
     if (Object.keys(next).length === 0) addMutation.mutate()
   }
+
+  const showDetails = mode === 'address' || picked !== null
+  // Found on the network, the address is never typed: any problem with it belongs with the form.
+  const formError = errors.form ?? (mode === 'network' ? errors.address ?? errors.boardCode : undefined)
 
   return (
     <Dialog.Root open={open} onOpenChange={next => { setOpen(next); if (!next) reset() }}>
@@ -383,53 +578,77 @@ export function AddFairyStripDialog({ onAdded }: { onAdded?: (device: { id: numb
         <Dialog.Content className="card fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border p-6 shadow-xl">
           <Dialog.Title className="text-heading text-lg font-semibold">Add a fairy strip</Dialog.Title>
           <Dialog.Description className="text-body mt-1 text-sm">
-            Type the strip’s address. Home Fairy finds it and works out which code it runs.
+            {mode === 'network'
+              ? 'Pick your strip and give it a name. If its address changes later, Home Fairy finds it again.'
+              : 'Type the strip’s address. Home Fairy finds it and works out which code it runs.'}
           </Dialog.Description>
           <form
             noValidate
             onSubmit={e => { e.preventDefault(); submit() }}
             className="mt-5 space-y-5"
           >
-            <FairyStripFields
-              address={address}
-              onAddressChange={setAddress}
-              label={label}
-              onLabelChange={value => { setLabel(value); setLabelTouched(true) }}
-              boardCode={boardCode}
-              onBoardCodeChange={setBoardCode}
-              errors={errors}
-              onErrorsChange={setErrors}
-              onFound={({ address: found, boardCode: code }) => {
-                setBoardCode(code)
-                if (!labelTouched || !label.trim()) {
-                  const suggested = nameFromAddress(found)
-                  if (suggested) setLabel(suggested)
-                }
-              }}
-            />
-
-            <div>
-              <label htmlFor={roomId} className="text-heading mb-1.5 block text-sm">
-                Room <span className="text-caption font-normal">(optional)</span>
-              </label>
-              <select
-                id={roomId}
-                value={roomName}
-                onChange={e => setRoomName(e.target.value)}
-                className="input-field h-11 w-full rounded-lg border px-3 text-sm focus:border-fairy-500 focus:outline-none"
+            {mode === 'network' ? (
+              <NetworkStrips
+                selected={picked}
+                onSelect={strip => {
+                  setPicked(strip)
+                  setErrors({})
+                  suggestName(strip.hostname ?? '')
+                }}
+                onTypeAddress={() => { setMode('address'); setPicked(null); setErrors({}) }}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => { setMode('network'); setErrors({}) }}
+                className="text-body min-h-[44px] text-left text-sm underline-offset-2 hover:text-[var(--text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
               >
-                <option value="">Not in a room yet</option>
-                {rooms?.map(room => (
-                  <option key={room.name} value={room.name}>{room.name}</option>
-                ))}
-              </select>
-              {errors.room_name && <p className="mt-1 text-xs text-red-400">{errors.room_name}</p>}
-            </div>
+                Back to strips on your network
+              </button>
+            )}
 
-            {errors.form && (
+            {showDetails && (
+              <FairyStripFields
+                showAddressAndCode={mode === 'address'}
+                address={address}
+                onAddressChange={setAddress}
+                label={label}
+                onLabelChange={value => { setLabel(value); setLabelTouched(true) }}
+                boardCode={boardCode}
+                onBoardCodeChange={setBoardCode}
+                errors={errors}
+                onErrorsChange={setErrors}
+                onFound={({ address: found, boardCode: code }) => {
+                  setBoardCode(code)
+                  suggestName(found)
+                }}
+              />
+            )}
+
+            {showDetails && (
+              <div>
+                <label htmlFor={roomId} className="text-heading mb-1.5 block text-sm">
+                  Room <span className="text-caption font-normal">(optional)</span>
+                </label>
+                <select
+                  id={roomId}
+                  value={roomName}
+                  onChange={e => setRoomName(e.target.value)}
+                  className="input-field h-11 w-full rounded-lg border px-3 text-sm focus:border-fairy-500 focus:outline-none"
+                >
+                  <option value="">Not in a room yet</option>
+                  {rooms?.map(room => (
+                    <option key={room.name} value={room.name}>{room.name}</option>
+                  ))}
+                </select>
+                {errors.room_name && <p className="mt-1 text-xs text-red-400">{errors.room_name}</p>}
+              </div>
+            )}
+
+            {formError && (
               <p role="alert" className="flex items-start gap-1.5 text-sm text-red-400">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                {errors.form}
+                {formError}
               </p>
             )}
 
@@ -502,7 +721,12 @@ export function FairyStripSettings({ device }: { device: HubDevice }) {
   return (
     <section aria-labelledby="strip-settings-heading" className="card rounded-xl border p-5">
       <h2 id="strip-settings-heading" className="text-heading mb-1 text-base font-semibold">Strip settings</h2>
-      <p className="text-caption mb-5 text-xs">Where Home Fairy finds this strip, and which code it runs.</p>
+      <p className="text-caption mb-5 text-xs">
+        Where Home Fairy finds this strip, and which code it runs.
+        {savedBoardCode === 'strip' && (typeof device.attributes?.mac === 'string'
+          ? ' Home Fairy knows it by its network card, so if its address changes, it finds the strip again.'
+          : ' Once the strip has answered, Home Fairy can find it again if its address changes.')}
+      </p>
       <form
         noValidate
         onSubmit={e => {

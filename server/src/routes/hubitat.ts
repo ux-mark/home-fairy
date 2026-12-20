@@ -4,7 +4,7 @@ import { getAll, getOne, run, db } from '../db/index.js'
 import { hubitatClient, type HubitatDevice } from '../lib/hubitat-client.js'
 import { deviceHealthService } from '../lib/device-health-service.js'
 import { emit } from '../lib/socket.js'
-import { macFor, searchNetwork } from '../lib/fairy-discovery.js'
+import { endpointOf, macFor, searchNetwork } from '../lib/fairy-discovery.js'
 import {
   BOARD_CODES,
   WAVE_MS,
@@ -302,13 +302,16 @@ router.get('/fairy-devices/discover', async (_req: Request, res: Response) => {
         mac: typeof attrs.mac === 'string' ? attrs.mac : null,
       }
     })
-    res.json({
-      strips: found.map(strip => {
-        const match = added.find(d =>
-          (strip.mac && d.mac === strip.mac) || d.address === strip.address || d.address === strip.ip)
-        return { ...strip, existing: match ? { id: match.id, label: match.label } : null }
-      }),
-    })
+    // The same strip may be saved by name and found by IP, or the other way round: compare where each leads.
+    const addedEndpoints = await Promise.all(added.map(d => (d.address ? endpointOf(d.address) : Promise.resolve(null))))
+    const strips = await Promise.all(found.map(async strip => {
+      const at = await endpointOf(strip.address)
+      const index = added.findIndex((d, i) =>
+        (strip.mac && d.mac === strip.mac) || d.address === strip.address || (at !== null && addedEndpoints[i] === at))
+      const match = index >= 0 ? added[index] : null
+      return { ...strip, existing: match ? { id: match.id, label: match.label } : null }
+    }))
+    res.json({ strips })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     res.status(500).json({ error: IS_PRODUCTION ? 'Internal server error' : msg })

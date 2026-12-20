@@ -379,6 +379,22 @@ describe('finding strips on the network', () => {
       { address: '10.0.0.7', ip: '10.0.0.7', hostname: null, mac: null, existing: null },
     ])
   })
+
+  test('a strip saved by IP is recognised when found under its network name', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: '10.0.0.6', boardCode: 'strip' })
+    useDiscoveryDeps({
+      staticHosts: () => [],
+      scanHosts: () => ['10.0.0.6'],
+      isStrip: async () => true,
+      reverse: async () => 'work-strip.fairy',
+      lookup: async host => (host === 'work-strip.fairy' ? '10.0.0.6' : host),
+      readArp: async () => new Map(),
+    })
+    const res = await call('GET', '/api/hubitat/fairy-devices/discover')
+    const strips = res.body.strips as Array<{ address: string; existing: unknown }>
+    assert.equal(strips[0].address, 'work-strip.fairy')
+    assert.deepEqual(strips[0].existing, { id: -1, label: 'Work strip' })
+  })
 })
 
 describe('following a strip whose address changed', () => {

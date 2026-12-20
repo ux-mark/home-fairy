@@ -1706,6 +1706,17 @@ export const api = {
         '/hubitat/devices/' + encodeURIComponent(deviceId) + '/config',
         { method: 'PATCH', body: JSON.stringify({ config }) },
       ),
+    /** The Fairy Strips on the home network, and which are already added. Takes a few seconds. */
+    discoverFairyStrips: () =>
+      fetchApi<{
+        strips: Array<{
+          address: string
+          ip: string
+          hostname: string | null
+          mac: string | null
+          existing: { id: number; label: string } | null
+        }>
+      }>('/hubitat/fairy-devices/discover'),
     /** What answers at an address, without changing anything on the board. */
     findFairyStrip: (address: string) =>
       fetchApi<{
