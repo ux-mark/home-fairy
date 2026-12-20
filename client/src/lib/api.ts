@@ -228,6 +228,16 @@ export interface LightAssignment {
   max_kelvin: number
 }
 
+/**
+ * Which board code a fairy device runs: 'strip' is the micro-devices Fairy Strip
+ * (colour, rainbow, brightness); 'command' is the older DotStar code (brightness only).
+ */
+export type FairyBoardCode = 'strip' | 'command'
+
+export function fairyBoardCode(device: Pick<HubDevice, 'attributes'> | undefined): FairyBoardCode {
+  return device?.attributes?.boardCode === 'strip' ? 'strip' : 'command'
+}
+
 export interface HubDevice {
   id: number
   label: string
@@ -716,14 +726,16 @@ async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
     }
     if (!res.ok) {
       let message = `API error: ${res.status}`
+      let fields: Record<string, string> | undefined
       try {
         const body = await res.json()
         if (body?.error) message = body.error
+        if (body?.fields && typeof body.fields === 'object') fields = body.fields
       } catch {
         const text = await res.text().catch(() => '')
         if (text && !text.startsWith('<!')) message = text
       }
-      throw new Error(message)
+      throw Object.assign(new Error(message), fields ? { fields } : {})
     }
     if (res.status === 204 || res.headers.get('content-length') === '0') {
       return undefined as T
@@ -732,6 +744,12 @@ async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   } finally {
     clearTimeout(timeoutId)
   }
+}
+
+/** Per-field messages a route sent with its error (`{ fields: { label: '…' } }`), for showing under each field. */
+export function apiFieldErrors(err: unknown): Record<string, string> {
+  const fields = (err as { fields?: unknown } | null)?.fields
+  return fields && typeof fields === 'object' ? (fields as Record<string, string>) : {}
 }
 
 /** Extract the `error` field from a server JSON error body, if available. */
@@ -1688,6 +1706,28 @@ export const api = {
         '/hubitat/devices/' + encodeURIComponent(deviceId) + '/config',
         { method: 'PATCH', body: JSON.stringify({ config }) },
       ),
+    /** What answers at an address, without changing anything on the board. */
+    findFairyStrip: (address: string) =>
+      fetchApi<{ address: string; found: boolean; boardCode: FairyBoardCode | null }>('/hubitat/fairy-devices/find', {
+        method: 'POST',
+        body: JSON.stringify({ address }),
+      }),
+    /** A three-second rainbow, so you can see which strip it is. */
+    waveFairyStrip: (address: string, boardCode: FairyBoardCode) =>
+      fetchApi<{ success: boolean; seconds: number }>('/hubitat/fairy-devices/wave', {
+        method: 'POST',
+        body: JSON.stringify({ address, boardCode }),
+      }),
+    addFairyStrip: (data: { label: string; address: string; boardCode: FairyBoardCode; room_name?: string }) =>
+      fetchApi<{ id: number; label: string; room_name: string | null }>('/hubitat/fairy-devices', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    updateFairyStrip: (id: number | string, data: { label?: string; address?: string; boardCode?: FairyBoardCode }) =>
+      fetchApi<{ id: number; label: string }>('/hubitat/fairy-devices/' + encodeURIComponent(String(id)), {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }),
   },
   kasa: {
     getDevices: () => fetchApi<KasaDevice[]>('/kasa/devices'),
