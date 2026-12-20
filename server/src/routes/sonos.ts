@@ -17,7 +17,6 @@ import { classifySourceUri } from '../lib/source-uri.js'
 import { queueItemOnSpeaker, playSpotifyNext } from '../lib/sonos-queue.js'
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production'
-const SONOS_API_URL = process.env.SONOS_API_URL || 'http://localhost:3003'
 
 const router = Router()
 
@@ -185,8 +184,8 @@ function sendSonosError(res: Response, err: unknown): void {
 
 /**
  * Rewrite a Sonos albumArtUri so it can be fetched by the browser.
- * - Relative /getaa paths are routed to the Sonos speaker IP directly (not via node-sonos-http-api)
- * - Other relative paths are made absolute using the Sonos HTTP API base URL
+ * - Relative /getaa paths are routed to a known Sonos speaker directly
+ * - Other relative paths are left out when no speaker is known yet
  * - Internal/private IP addresses are proxied through /api/sonos/art-proxy
  * - External HTTP URLs are also proxied to avoid mixed-content browser blocks
  * - External HTTPS URLs are returned unchanged
@@ -240,14 +239,12 @@ function rewriteAlbumArtUri(uri: string | undefined): string | undefined {
   if (!uri) return undefined
 
   // Relative /getaa path — route directly to a known-reachable Sonos speaker
-  // (node-sonos-http-api's /getaa proxy is unreliable). The SpeakerRegistry
-  // gives us a speaker IP that's currently online. Falls back to the
-  // node-sonos-http-api base URL if discovery hasn't run yet.
+  // (any speaker serves any other's art). Nothing to show until discovery has
+  // found one.
   if (uri.startsWith('/')) {
     const ip = anySpeakerIp()
-    const base = ip ? `http://${ip}:1400` : SONOS_API_URL
-    const absolute = `${base}${uri}`
-    return `/api/sonos/art-proxy?url=${encodeURIComponent(absolute)}`
+    if (!ip) return undefined
+    return `/api/sonos/art-proxy?url=${encodeURIComponent(`http://${ip}:1400${uri}`)}`
   }
 
   // Internal/private IP or localhost — must proxy
@@ -1186,7 +1183,7 @@ router.get('/library/genre-album-tracks', async (req: Request, res: Response) =>
   }
 })
 
-// ── NAS library browsing (reads node-sonos-http-api cache) ───────────────────
+// ── NAS library browsing (the speakers' own library index) ──────────────────
 
 // GET /library/status — check if library is loaded
 router.get('/library/status', async (_req: Request, res: Response) => {
@@ -1736,7 +1733,7 @@ router.get('/health', async (_req: Request, res: Response) => {
 })
 
 // POST /test-spotify-playback/:speaker — diagnostic route (dev only)
-// Tests whether a Spotify URI plays correctly through node-sonos-http-api's native spotify action.
+// Tests whether a Spotify URI plays on a speaker through the linked Spotify account.
 // Accepts: { uri: string } — a Spotify URI (spotify:track:..., spotify:playlist:..., spotify:album:...)
 // Returns: { played, playbackState, currentTrack, error? }
 if (process.env.NODE_ENV !== 'production') {
@@ -1759,8 +1756,8 @@ if (process.env.NODE_ENV !== 'production') {
 
 // POST /play-spotify/:speaker — play a Spotify URI through Sonos
 // Accepts: { uri: string, action?: 'now' | 'queue' | 'next' }
-// 'now' and 'queue' use node-sonos-http-api's spotify action; 'next' goes
-// through playSpotifyNext so the speaker resolves the insert position itself.
+// All three go straight to the speaker with the SA_RINCON metadata; 'next'
+// goes through playSpotifyNext so the speaker resolves the insert position.
 router.post('/play-spotify/:speaker', async (req: Request, res: Response) => {
   try {
     const speaker = Array.isArray(req.params.speaker) ? req.params.speaker[0] : req.params.speaker
@@ -1806,8 +1803,8 @@ router.put('/play-uri/:speaker', async (req: Request, res: Response) => {
         res.status(404).json({ error: 'No tracks found in this container' })
         return
       }
-      // Direct UPnP SOAP calls bypass node-sonos-http-api which mangles URIs
-      // with special characters like accents and spaces. The SpeakerRegistry
+      // Direct UPnP SOAP calls send URIs with accents and spaces as they
+      // are. The SpeakerRegistry
       // gives us a fresh IP and UUID, with auto-recovery on DHCP rotation.
       await sonosClient.clearQueue(speaker)
       let queued = 0

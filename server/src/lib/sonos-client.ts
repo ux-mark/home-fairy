@@ -1,12 +1,21 @@
-import axios, { type AxiosInstance, AxiosError } from 'axios'
-import { readFileSync, statSync } from 'fs'
-import { join } from 'path'
-import { homedir } from 'os'
-import { speakerRegistry } from './speaker-registry.js'
-import { spotifyServiceTypeFromSid, type SpotifyServiceInfo } from './spotify-didl.js'
+import axios from 'axios'
+import type { Track } from '@svrooij/sonos/lib/models'
+import { speakerRegistry, SpeakerNotFoundError, type ResolvedRoom } from './speaker-registry.js'
+import { deviceAt, type SpeakerDevice } from './sonos-devices.js'
+import {
+  spotifyServiceTypeFromSid,
+  buildSpotifyQueueUri,
+  buildSpotifyDidlMetadata,
+  type SpotifyServiceInfo,
+} from './spotify-didl.js'
 
-const SONOS_API_URL = process.env.SONOS_API_URL || 'http://localhost:3003'
-const TIMEOUT = 5000
+/** Sources that are a live stream, not a track: the station name is the media's title. */
+const RADIO_PREFIXES = [
+  'x-sonosapi-stream:', 'x-sonosapi-radio:', 'x-rincon-mp3radio:', 'x-sonosapi-hls:', 'hls-radio:', 'aac:',
+]
+/** Library index: page size for ContentDirectory browses, and how long an index lasts. */
+const BROWSE_PAGE = 500
+const LIBRARY_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 function escapeXml(value: string): string {
   return value
@@ -14,6 +23,107 @@ function escapeXml(value: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+/** 'H:MM:SS' (Sonos's time format) as seconds; 0 for anything else. */
+export function hmsToSeconds(value: string | undefined): number {
+  if (!value) return 0
+  const parts = value.split(':').map(Number)
+  if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return 0
+  return parts[0] * 3600 + parts[1] * 60 + parts[2]
+}
+
+/** Seconds as 'HH:MM:SS'. */
+export function secondsToHms(total: number): string {
+  const s = Math.max(0, Math.floor(total))
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`
+}
+
+/** Shuffle and repeat, from and to Sonos's PlayMode. */
+export type RepeatMode = 'none' | 'all' | 'one'
+
+export function parsePlayMode(mode: string | undefined): { shuffle: boolean; repeat: RepeatMode } {
+  switch ((mode ?? '').toUpperCase()) {
+    case 'REPEAT_ALL': return { shuffle: false, repeat: 'all' }
+    case 'REPEAT_ONE': return { shuffle: false, repeat: 'one' }
+    case 'SHUFFLE_NOREPEAT': return { shuffle: true, repeat: 'none' }
+    case 'SHUFFLE': return { shuffle: true, repeat: 'all' }
+    case 'SHUFFLE_REPEAT_ONE': return { shuffle: true, repeat: 'one' }
+    default: return { shuffle: false, repeat: 'none' }
+  }
+}
+
+export function composePlayMode(shuffle: boolean, repeat: RepeatMode): string {
+  if (shuffle) return repeat === 'all' ? 'SHUFFLE' : repeat === 'one' ? 'SHUFFLE_REPEAT_ONE' : 'SHUFFLE_NOREPEAT'
+  return repeat === 'all' ? 'REPEAT_ALL' : repeat === 'one' ? 'REPEAT_ONE' : 'NORMAL'
+}
+
+/** A text field from a speaker's answer: the library turns an empty one into `{}`. */
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
+}
+
+/** Parsed DIDL metadata, or undefined when the speaker sent none (or an unparsed string). */
+function asTrack(meta: Track | string | undefined): Track | undefined {
+  return meta && typeof meta === 'object' ? meta : undefined
+}
+
+/** A browse result's items (the library returns a string when there are none). */
+function browseItems(result: string | Track[]): Track[] {
+  return Array.isArray(result) ? result : []
+}
+
+/** The upnp:class inside a favourite's resource metadata. */
+function upnpClassOf(resMd: string | undefined): string | undefined {
+  return resMd?.match(/<upnp:class>([^<]+)<\/upnp:class>/)?.[1]
+}
+
+/**
+ * Turn what a speaker reports into home-fairy's playback state. `player` is
+ * the room's own speaker (volume, mute); everything about what is playing
+ * comes from the group's coordinator. Exported for tests.
+ */
+export function buildPlaybackState(read: {
+  transportState: string
+  position: { Track: number; TrackDuration: string; TrackMetaData: Track | string; TrackURI: string; RelTime: string }
+  media: { CurrentURI: string; CurrentURIMetaData: Track | string }
+  playMode: string
+  volume: number
+  mute: boolean
+}): SonosPlaybackState {
+  const track = asTrack(read.position.TrackMetaData)
+  const media = asTrack(read.media.CurrentURIMetaData)
+  const uri = text(read.position.TrackURI)
+  const mediaUri = text(read.media.CurrentURI)
+  const isRadio = RADIO_PREFIXES.some(p => mediaUri.startsWith(p) || uri.startsWith(p))
+  const isLineIn = uri.startsWith('x-rincon-stream:') || uri.startsWith('x-sonos-htastream:')
+  const duration = hmsToSeconds(text(read.position.TrackDuration))
+  const elapsed = hmsToSeconds(text(read.position.RelTime))
+  const state = read.transportState === 'PLAYING' || read.transportState === 'PAUSED_PLAYBACK'
+    || read.transportState === 'TRANSITIONING'
+    ? read.transportState
+    : 'STOPPED'
+  return {
+    playbackState: state,
+    currentTrack: {
+      artist: text(track?.Artist),
+      title: text(track?.Title) || (isRadio ? text(media?.Title) : ''),
+      album: text(track?.Album),
+      albumArtUri: text(track?.AlbumArtUri) || text(media?.AlbumArtUri),
+      type: isRadio ? 'radio' : isLineIn ? 'line_in' : 'track',
+      stationName: isRadio ? text(media?.Title) : undefined,
+      uri,
+    },
+    volume: Number(read.volume) || 0,
+    mute: Boolean(read.mute),
+    trackNo: Number(read.position.Track) || 0,
+    elapsedTime: elapsed,
+    elapsedTimeFormatted: secondsToHms(elapsed),
+    duration: duration || undefined,
+    durationFormatted: duration ? secondsToHms(duration) : undefined,
+    currentPlayMode: text(read.playMode) || undefined,
+  }
 }
 
 /**
@@ -139,7 +249,7 @@ export interface SonosQueueItem {
   album: string
   albumArtUri: string
   uri: string
-  /** Duration in seconds — present when node-sonos-http-api returns it */
+  /** Duration in seconds — present when the speaker reports one */
   duration?: number
 }
 
@@ -210,288 +320,346 @@ interface NasLibraryTrack {
 }
 
 class SonosClient {
-  private api: AxiosInstance
   private spotifyService: SpotifyServiceInfo | null = null
+  /** The last favourites read, with their resource metadata, for playFavourite. */
+  private favouriteItems: Track[] = []
 
-  constructor() {
-    this.api = axios.create({
-      baseURL: SONOS_API_URL,
-      timeout: TIMEOUT,
+  private handleError(err: unknown, operation: string): never {
+    if (err instanceof SpeakerNotFoundError || err instanceof SonosApiError) throw err
+    const message = err instanceof Error ? err.message : String(err)
+    throw new SonosApiError(`Sonos ${operation} failed: ${message}`)
+  }
+
+  /** Run a speaker call, turning any failure into a SonosApiError naming it. */
+  private async run<T>(operation: string, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn()
+    } catch (err) {
+      this.handleError(err, operation)
+    }
+  }
+
+  /** A room's own speaker and its group's coordinator; 404s when unknown. */
+  private async room(speaker: string): Promise<ResolvedRoom> {
+    const resolved = await speakerRegistry.resolveRoom(speaker)
+    if (resolved) return resolved
+    // Topology unreachable or the room unknown: the registry's own lookup
+    // (with a fresh discovery) is the last word, and treats a lone speaker
+    // as its own coordinator.
+    const info = await speakerRegistry.resolveByRoom(speaker)
+    if (!info) throw new SpeakerNotFoundError(speaker)
+    return { player: info, coordinator: info }
+  }
+
+  private async coordinatorOf(speaker: string): Promise<{ device: SpeakerDevice; uuid: string; ip: string }> {
+    const { coordinator } = await this.room(speaker)
+    return { device: deviceAt(coordinator.ip), uuid: coordinator.uuid, ip: coordinator.ip }
+  }
+
+  /** Any reachable speaker, for household-wide reads (favourites, services, library). */
+  private async anyDevice(): Promise<SpeakerDevice> {
+    let ip = speakerRegistry.anyIp()
+    if (!ip) {
+      await speakerRegistry.refresh()
+      ip = speakerRegistry.anyIp()
+    }
+    if (!ip) throw new SonosApiError('No Sonos speaker found on the network')
+    return deviceAt(ip)
+  }
+
+  private async readState(room: ResolvedRoom): Promise<SonosPlaybackState> {
+    const coordinator = deviceAt(room.coordinator.ip).AVTransportService
+    const player = deviceAt(room.player.ip).RenderingControlService
+    const [transport, position, media, settings, volume, mute] = await Promise.all([
+      coordinator.GetTransportInfo({ InstanceID: 0 }),
+      coordinator.GetPositionInfo({ InstanceID: 0 }),
+      coordinator.GetMediaInfo({ InstanceID: 0 }),
+      coordinator.GetTransportSettings({ InstanceID: 0 }),
+      player.GetVolume({ InstanceID: 0, Channel: 'Master' }),
+      player.GetMute({ InstanceID: 0, Channel: 'Master' }),
+    ])
+    return buildPlaybackState({
+      transportState: String(transport.CurrentTransportState),
+      position,
+      media,
+      playMode: String(settings.PlayMode),
+      volume: volume.CurrentVolume,
+      mute: mute.CurrentMute,
     })
   }
 
-  private handleError(err: unknown, operation: string): never {
-    if (err instanceof AxiosError) {
-      throw new SonosApiError(
-        `Sonos API ${operation} failed: ${err.message}`,
-        err.response?.status,
-      )
-    }
-    throw new SonosApiError(`Sonos API ${operation} failed: ${String(err)}`)
-  }
-
   async getZones(): Promise<SonosZone[]> {
-    try {
-      const { data } = await this.api.get<SonosZone[]>('/zones')
-      return data
-    } catch (err) {
-      this.handleError(err, 'getZones')
-    }
+    return this.run('getZones', async () => {
+      const groups = await speakerRegistry.topology()
+      const zones = await Promise.all(groups.map(async (group): Promise<SonosZone | null> => {
+        const lead = { uuid: group.coordinator.uuid, ip: group.coordinator.host, room: group.coordinator.name, model: 'Sonos', lastSeen: Date.now() }
+        try {
+          const state = await this.readState({ player: lead, coordinator: lead })
+          return {
+            coordinator: { roomName: group.coordinator.name, uuid: group.coordinator.uuid, state: normalizeState(state) },
+            members: group.members.filter(m => !m.Invisible).map(m => ({ roomName: m.name, uuid: m.uuid })),
+          }
+        } catch (err) {
+          console.warn(`[sonos] ${group.coordinator.name} did not answer: ${err instanceof Error ? err.message : err}`)
+          return null
+        }
+      }))
+      return zones.filter((z): z is SonosZone => z !== null)
+    })
   }
 
   async getState(speaker: string): Promise<SonosPlaybackState> {
-    try {
-      const { data } = await this.api.get<SonosPlaybackState>(`/${encodeURIComponent(speaker)}/state`)
-      return normalizeState(data)
-    } catch (err) {
-      this.handleError(err, `getState(${speaker})`)
-    }
+    return this.run(`getState(${speaker})`, async () => normalizeState(await this.readState(await this.room(speaker))))
   }
 
   async joinGroup(speaker: string, target: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/join/${encodeURIComponent(target)}`)
-    } catch (err) {
-      this.handleError(err, `joinGroup(${speaker}, ${target})`)
-    }
+    await this.run(`joinGroup(${speaker}, ${target})`, async () => {
+      const { player } = await this.room(speaker)
+      const { coordinator } = await this.room(target)
+      await deviceAt(player.ip).AVTransportService.SetAVTransportURI({
+        InstanceID: 0, CurrentURI: `x-rincon:${coordinator.uuid}`, CurrentURIMetaData: '',
+      })
+      speakerRegistry.forgetTopology()
+    })
   }
 
   async leaveGroup(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/leave`)
-    } catch (err) {
-      this.handleError(err, `leaveGroup(${speaker})`)
-    }
+    await this.run(`leaveGroup(${speaker})`, async () => {
+      const { player } = await this.room(speaker)
+      await deviceAt(player.ip).AVTransportService.BecomeCoordinatorOfStandaloneGroup({ InstanceID: 0 })
+      speakerRegistry.forgetTopology()
+    })
   }
 
   async play(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/play`)
-    } catch (err) {
-      this.handleError(err, `play(${speaker})`)
-    }
+    await this.run(`play(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.Play({ InstanceID: 0, Speed: '1' })
+    })
   }
 
   async pause(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/pause`)
-    } catch (err) {
-      this.handleError(err, `pause(${speaker})`)
-    }
+    await this.run(`pause(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.Pause({ InstanceID: 0 })
+    })
   }
 
   async stop(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/stop`)
-    } catch (err) {
-      this.handleError(err, `stop(${speaker})`)
-    }
+    await this.run(`stop(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.Stop({ InstanceID: 0 })
+    })
   }
 
   async next(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/next`)
-    } catch (err) {
-      this.handleError(err, `next(${speaker})`)
-    }
+    await this.run(`next(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.Next({ InstanceID: 0 })
+    })
   }
 
   async previous(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/previous`)
-    } catch (err) {
-      this.handleError(err, `previous(${speaker})`)
-    }
+    await this.run(`previous(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.Previous({ InstanceID: 0 })
+    })
+  }
+
+  /** Change shuffle or repeat, keeping the other as it is. */
+  private async setPlayMode(speaker: string, change: { shuffle?: boolean; repeat?: RepeatMode }): Promise<void> {
+    const { device } = await this.coordinatorOf(speaker)
+    const { PlayMode } = await device.AVTransportService.GetTransportSettings({ InstanceID: 0 })
+    const current = parsePlayMode(String(PlayMode))
+    const next = composePlayMode(change.shuffle ?? current.shuffle, change.repeat ?? current.repeat)
+    await device.AVTransportService.SetPlayMode({ InstanceID: 0, NewPlayMode: next as typeof PlayMode })
   }
 
   async shuffle(speaker: string, enabled: boolean): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/shuffle/${enabled ? 'on' : 'off'}`)
-    } catch (err) {
-      this.handleError(err, `shuffle(${speaker}, ${enabled})`)
-    }
+    await this.run(`shuffle(${speaker}, ${enabled})`, () => this.setPlayMode(speaker, { shuffle: enabled }))
   }
 
   async repeat(speaker: string, enabled: boolean): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/repeat/${enabled ? 'on' : 'off'}`)
-    } catch (err) {
-      this.handleError(err, `repeat(${speaker}, ${enabled})`)
-    }
+    await this.run(`repeat(${speaker}, ${enabled})`, () => this.setPlayMode(speaker, { repeat: enabled ? 'all' : 'none' }))
   }
 
   async repeatOne(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/repeat/one`)
-    } catch (err) {
-      this.handleError(err, `repeatOne(${speaker})`)
-    }
+    await this.run(`repeatOne(${speaker})`, () => this.setPlayMode(speaker, { repeat: 'one' }))
   }
 
   async seek(speaker: string, seconds: number): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/seek/${seconds}`)
-    } catch (err) {
-      this.handleError(err, `seek(${speaker}, ${seconds})`)
-    }
+    await this.run(`seek(${speaker}, ${seconds})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.Seek({ InstanceID: 0, Unit: 'REL_TIME', Target: secondsToHms(seconds) })
+    })
   }
 
   async getFavourites(): Promise<SonosFavourite[]> {
-    try {
-      // Use any available speaker to get favourites (they're account-wide)
-      const zones = await this.getZones()
-      if (zones.length === 0) return []
-      const speaker = zones[0].coordinator.roomName
-      const { data } = await this.api.get(`/${encodeURIComponent(speaker)}/favorites/detailed`)
-      // API returns an array of objects or strings
-      if (Array.isArray(data)) {
-        return data.map((item: unknown) => {
-          if (typeof item === 'string') return { title: item }
-          const obj = item as Record<string, unknown>
-          // Extract upnp:class from metadata XML for content type classification
-          let contentClass: string | undefined
-          if (typeof obj.metadata === 'string') {
-            const classMatch = obj.metadata.match(/<upnp:class>([^<]+)<\/upnp:class>/)
-            if (classMatch) contentClass = classMatch[1]
-          }
-          return {
-            title: String(obj.title ?? ''),
-            uri: obj.uri ? String(obj.uri) : undefined,
-            albumArtURI: (obj.albumArtUri ?? obj.albumArtURI) ? String(obj.albumArtUri ?? obj.albumArtURI) : undefined,
-            contentClass,
-          }
-        })
-      }
-      return []
-    } catch (err) {
-      this.handleError(err, 'getFavourites')
-    }
+    return this.run('getFavourites', async () => {
+      // Favourites are household-wide: any speaker answers.
+      const device = await this.anyDevice()
+      const items = await this.browseAll(device, 'FV:2')
+      this.favouriteItems = items
+      return items.map(item => ({
+        title: text(item.Title),
+        uri: text(item.TrackUri) || undefined,
+        albumArtURI: text(item.AlbumArtUri) || undefined,
+        contentClass: upnpClassOf(text(item.ResMD)),
+      }))
+    })
   }
 
+  /** Point a speaker's group at a URI, without playing it. */
   async setAVTransportURI(speaker: string, uri: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/setavtransporturi/${encodeURIComponent(uri)}`)
-    } catch (err) {
-      this.handleError(err, `setAVTransportURI(${speaker})`)
-    }
+    await this.run(`setAVTransportURI(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.SetAVTransportURI({ InstanceID: 0, CurrentURI: uri, CurrentURIMetaData: '' })
+    })
   }
 
+  /**
+   * Play a Sonos favourite by its title. Albums and playlists (containers)
+   * replace the queue and play it from the start; stations and tracks play
+   * directly. Either way with the favourite's own metadata, which music
+   * services need.
+   */
   async playFavourite(speaker: string, name: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/favorite/${encodeURIComponent(name)}`)
-    } catch (err) {
-      this.handleError(err, `playFavourite(${speaker}, ${name})`)
-    }
+    await this.run(`playFavourite(${speaker}, ${name})`, async () => {
+      const wanted = name.trim().toLowerCase()
+      const find = () => this.favouriteItems.find(f => text(f.Title).trim().toLowerCase() === wanted)
+      let favourite = find()
+      if (!favourite) {
+        await this.getFavourites()
+        favourite = find()
+      }
+      const favUri = text(favourite?.TrackUri)
+      if (!favourite || !favUri) throw new SonosApiError(`No Sonos favourite called "${name}"`, 404)
+
+      const { device, uuid } = await this.coordinatorOf(speaker)
+      const av = device.AVTransportService
+      const resMd = text(favourite.ResMD)
+      const metadata = escapeXml(resMd)
+      const isContainer = favUri.startsWith('x-rincon-cpcontainer:') || (upnpClassOf(resMd) ?? '').includes('container')
+      if (isContainer) {
+        await av.RemoveAllTracksFromQueue({ InstanceID: 0 })
+        await av.AddURIToQueue({
+          InstanceID: 0, EnqueuedURI: favUri, EnqueuedURIMetaData: metadata,
+          DesiredFirstTrackNumberEnqueued: 0, EnqueueAsNext: false,
+        })
+        await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: `x-rincon-queue:${uuid}#0`, CurrentURIMetaData: '' })
+      } else {
+        await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: favUri, CurrentURIMetaData: metadata })
+      }
+      await av.Play({ InstanceID: 0, Speed: '1' })
+    })
   }
 
   async setVolume(speaker: string, level: number): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/volume/${level}`)
-    } catch (err) {
-      this.handleError(err, `setVolume(${speaker}, ${level})`)
-    }
+    await this.run(`setVolume(${speaker}, ${level})`, async () => {
+      const { player } = await this.room(speaker)
+      await deviceAt(player.ip).RenderingControlService.SetVolume({ InstanceID: 0, Channel: 'Master', DesiredVolume: level })
+    })
   }
 
   async setGroupVolume(speaker: string, level: number): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/groupVolume/${level}`)
-    } catch (err) {
-      this.handleError(err, `setGroupVolume(${speaker}, ${level})`)
-    }
+    await this.run(`setGroupVolume(${speaker}, ${level})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.GroupRenderingControlService.SetGroupVolume({ InstanceID: 0, DesiredVolume: level })
+    })
+  }
+
+  private async setMute(speaker: string, muted: boolean): Promise<void> {
+    const { player } = await this.room(speaker)
+    await deviceAt(player.ip).RenderingControlService.SetMute({ InstanceID: 0, Channel: 'Master', DesiredMute: muted })
+  }
+
+  private async setGroupMute(speaker: string, muted: boolean): Promise<void> {
+    const { device } = await this.coordinatorOf(speaker)
+    await device.GroupRenderingControlService.SetGroupMute({ InstanceID: 0, DesiredMute: muted })
   }
 
   async mute(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/mute`)
-    } catch (err) {
-      this.handleError(err, `mute(${speaker})`)
-    }
+    await this.run(`mute(${speaker})`, () => this.setMute(speaker, true))
   }
 
   async unmute(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/unmute`)
-    } catch (err) {
-      this.handleError(err, `unmute(${speaker})`)
-    }
+    await this.run(`unmute(${speaker})`, () => this.setMute(speaker, false))
   }
 
   async groupMute(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/groupMute`)
-    } catch (err) {
-      this.handleError(err, `groupMute(${speaker})`)
-    }
+    await this.run(`groupMute(${speaker})`, () => this.setGroupMute(speaker, true))
   }
 
   async groupUnmute(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/groupUnmute`)
-    } catch (err) {
-      this.handleError(err, `groupUnmute(${speaker})`)
-    }
+    await this.run(`groupUnmute(${speaker})`, () => this.setGroupMute(speaker, false))
   }
 
+  /** The music services this household's favourites come from, by name. */
   async getUserServices(): Promise<string[]> {
-    try {
-      // Get all known Sonos services (id → name mapping)
-      const { data: allServices } = await this.api.get('/services/all')
-      if (!allServices || typeof allServices !== 'object' || allServices.status) return []
+    return this.run('getUserServices', async () => {
+      const device = await this.anyDevice()
+      const services = await device.MusicServicesService.ListAndParseAvailableServices()
+      const idToName = new Map<number, string>(services.map(s => [Number(s.Id), s.Name]))
 
-      const idToName = new Map<number, string>()
-      for (const [name, info] of Object.entries(allServices as Record<string, { id: number }>)) {
-        idToName.set(info.id, name)
-      }
-
-      // Get user's favourites to find which services they actually use
       const favourites = await this.getFavourites()
       const serviceNames = new Set<string>()
-
       for (const fav of favourites) {
         if (!fav.uri) continue
         const sidMatch = fav.uri.match(/sid=(\d+)/)
         if (sidMatch) {
-          const sid = Number(sidMatch[1])
-          const name = idToName.get(sid)
+          const name = idToName.get(Number(sidMatch[1]))
           if (name) serviceNames.add(name)
         }
-        if (fav.uri.startsWith('x-sonos-htastream:')) {
-          serviceNames.add('TV')
-        }
+        if (fav.uri.startsWith('x-sonos-htastream:')) serviceNames.add('TV')
       }
-
       return Array.from(serviceNames).sort()
-    } catch (err) {
-      this.handleError(err, 'getUserServices')
+    })
+  }
+
+  /** Every item under a ContentDirectory object, a page at a time. */
+  private async browseAll(device: SpeakerDevice, objectId: string): Promise<Track[]> {
+    const items: Track[] = []
+    for (let start = 0; ; start += BROWSE_PAGE) {
+      const page = await device.ContentDirectoryService.BrowseParsed({
+        ObjectID: objectId, BrowseFlag: 'BrowseDirectChildren', Filter: '*',
+        StartingIndex: start, RequestedCount: BROWSE_PAGE, SortCriteria: '',
+      })
+      const batch = browseItems(page.Result)
+      items.push(...batch)
+      if (batch.length === 0 || items.length >= Number(page.TotalMatches)) return items
     }
   }
 
   async getQueue(speaker: string): Promise<SonosQueueItem[]> {
-    try {
-      const { data } = await this.api.get<SonosQueueItem[]>(`/${encodeURIComponent(speaker)}/queue/detailed`)
-      return Array.isArray(data) ? data : []
-    } catch (err) {
-      this.handleError(err, `getQueue(${speaker})`)
-    }
+    return this.run(`getQueue(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      const items = await this.browseAll(device, 'Q:0')
+      return items.map(item => {
+        const duration = hmsToSeconds(text(item.Duration))
+        return {
+          title: text(item.Title),
+          artist: text(item.Artist),
+          album: text(item.Album),
+          albumArtUri: text(item.AlbumArtUri),
+          uri: text(item.TrackUri),
+          ...(duration ? { duration } : {}),
+        }
+      })
+    })
   }
-
-  // Note: addtoqueue/playnext/removetrack/reorder actions do NOT exist in
-  // upstream node-sonos-http-api — queue mutations go through the UPnP SOAP
-  // methods below (or the spotify action for music-service URIs).
 
   async clearQueue(speaker: string): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/clearqueue`)
-    } catch (err) {
-      this.handleError(err, `clearQueue(${speaker})`)
-    }
+    await this.run(`clearQueue(${speaker})`, async () => {
+      const { device } = await this.coordinatorOf(speaker)
+      await device.AVTransportService.RemoveAllTracksFromQueue({ InstanceID: 0 })
+    })
   }
 
-  // ── UPnP SOAP queue management (bypasses node-sonos-http-api for reliability) ─
+  // ── UPnP SOAP queue management (direct requests to the coordinator) ─────────
 
   /**
-   * Add a track to the queue using UPnP SOAP directly.
-   * Bypasses node-sonos-http-api which mangles URIs containing special characters.
+   * Add a track to the queue using UPnP SOAP directly, with the URI sent as
+   * is (accents, spaces and all).
    */
   async addToQueueSOAP(speakerIp: string, uri: string): Promise<void> {
     const xmlUri = escapeXml(uri)
@@ -522,8 +690,8 @@ class SonosClient {
   }
 
   /**
-   * Insert a track as the next track using UPnP SOAP directly.
-   * Bypasses node-sonos-http-api which mangles URIs containing special characters.
+   * Insert a track as the next track using UPnP SOAP directly, with the URI
+   * sent as is.
    *
    * DesiredFirstTrackNumberEnqueued=0 + EnqueueAsNext=1 tells the player to
    * insert immediately after the current track — Sonos resolves the position
@@ -572,8 +740,8 @@ class SonosClient {
    * lifetime: the id only changes if the user relinks Spotify in the Sonos
    * app, which is rare enough that a server restart is an acceptable ask.
    *
-   * Throws when Spotify is not registered (e.g. account unlinked) — callers
-   * fall back to node-sonos-http-api's spotify action.
+   * Throws when Spotify is not registered (e.g. account unlinked): there is
+   * then no way to play Spotify on the speakers, and the error says why.
    */
   async getSpotifyService(speakerIp: string): Promise<SpotifyServiceInfo> {
     if (this.spotifyService) return this.spotifyService
@@ -999,63 +1167,53 @@ class SonosClient {
     return this.getGenreAlbumTracks(objectId)
   }
 
-  // ── NAS library browsing (reads node-sonos-http-api cache directly) ────────
+  // ── NAS library index (the speakers' own ContentDirectory) ─────────────────
 
-  private libraryCache: NasLibraryTrack[] | null = null
-  private libraryCacheMtime: number = 0
+  /**
+   * Every track in the household's music library, read from any speaker's
+   * ContentDirectory (`A:TRACKS`) and held in memory. Loaded on first use and
+   * again once a day; reads never wait for a reload, except
+   * ensureLibraryLoaded, which waits for a first load.
+   */
+  private libraryCache: NasLibraryTrack[] = []
+  private libraryLoadedAt = 0
+  private libraryLoading: Promise<void> | null = null
   /** artist+album → albumArtUri lookup, populated by browseAlbumsWithArt */
   private albumArtCache = new Map<string, string>()
 
-  private readLibraryCache(): NasLibraryTrack[] {
-    const cachePath = join(homedir(), 'node-sonos-http-api', 'cache', 'library.json')
-    try {
-      const stat = statSync(cachePath)
-      if (this.libraryCache && stat.mtimeMs === this.libraryCacheMtime) {
-        return this.libraryCache
-      }
-      const raw = JSON.parse(readFileSync(cachePath, 'utf-8'))
-      const items = raw?.tracks?.items ?? []
-      this.libraryCache = items.map((t: Record<string, unknown>) => {
-        // duration may be stored as seconds (number) or HH:MM:SS string
-        let duration_ms: number | undefined
-        if (typeof t.duration === 'number' && t.duration > 0) {
-          duration_ms = Math.round(t.duration * 1000)
-        } else if (typeof t.duration === 'string' && t.duration) {
-          const parts = t.duration.split(':').map(Number)
-          if (parts.length === 3) {
-            duration_ms = ((parts[0] * 3600) + (parts[1] * 60) + parts[2]) * 1000
-          } else if (parts.length === 2) {
-            duration_ms = ((parts[0] * 60) + parts[1]) * 1000
-          }
+  private loadLibrary(): Promise<void> {
+    if (!this.libraryLoading) {
+      this.libraryLoading = (async () => {
+        try {
+          const device = await this.anyDevice()
+          const items = await this.browseAll(device, 'A:TRACKS')
+          this.libraryCache = items.map(item => {
+            const seconds = hmsToSeconds(text(item.Duration))
+            return {
+              title: text(item.Title),
+              artist: text(item.Artist),
+              album: text(item.Album),
+              uri: text(item.TrackUri),
+              ...(seconds ? { duration_ms: seconds * 1000 } : {}),
+            }
+          })
+          this.libraryLoadedAt = Date.now()
+        } catch (err) {
+          console.warn(`[sonos] music library index not loaded: ${err instanceof Error ? err.message : err}`)
         }
-        return {
-          title: String(t.trackName ?? ''),
-          artist: String(t.artistName ?? ''),
-          album: String(t.albumName ?? ''),
-          uri: String(t.uri ?? ''),
-          ...(duration_ms !== undefined ? { duration_ms } : {}),
-        }
-      })
-      this.libraryCacheMtime = stat.mtimeMs
-      return this.libraryCache!
-    } catch {
-      return []
+      })().finally(() => { this.libraryLoading = null })
     }
+    return this.libraryLoading
+  }
+
+  private readLibraryCache(): NasLibraryTrack[] {
+    if (Date.now() - this.libraryLoadedAt > LIBRARY_MAX_AGE_MS) void this.loadLibrary()
+    return this.libraryCache
   }
 
   async ensureLibraryLoaded(): Promise<boolean> {
-    const tracks = this.readLibraryCache()
-    if (tracks.length > 0) return true
-    // Trigger node-sonos-http-api to index the library
-    try {
-      const zones = await this.getZones()
-      if (zones.length === 0) return false
-      const speaker = zones[0].coordinator.roomName
-      await this.api.get(`/${encodeURIComponent(speaker)}/musicsearch/library/load`, { timeout: 120_000 })
-      return this.readLibraryCache().length > 0
-    } catch {
-      return false
-    }
+    if (this.libraryCache.length === 0) await this.loadLibrary()
+    return this.readLibraryCache().length > 0
   }
 
   getLibraryArtists(): SonosLibraryArtist[] {
@@ -1172,8 +1330,7 @@ class SonosClient {
   }
 
   async getRadioStations(): Promise<SonosRadioStation[]> {
-    // Derive radio stations from Sonos favourites — the /radios endpoint
-    // doesn't exist in all node-sonos-http-api versions
+    // Radio stations are the household's favourites that are broadcasts
     const favourites = await this.getFavourites()
     return favourites
       .filter(f => f.contentClass?.startsWith('object.item.audioItem.audioBroadcast'))
@@ -1186,7 +1343,7 @@ class SonosClient {
 
   async isAvailable(): Promise<boolean> {
     try {
-      await this.getZones()
+      await speakerRegistry.topology()
       return true
     } catch {
       return false
@@ -1200,8 +1357,7 @@ class SonosClient {
     error?: string
   }> {
     try {
-      // Use node-sonos-http-api's native spotify action for validated playback
-      await this.api.get(`/${encodeURIComponent(speaker)}/spotify/now/${encodeURIComponent(uri)}`)
+      await this.playSpotifyUri(speaker, uri, 'now')
       // Wait 2 seconds for Sonos to begin playback
       await new Promise(resolve => setTimeout(resolve, 2000))
       const state = await this.getState(speaker)
@@ -1221,12 +1377,34 @@ class SonosClient {
     }
   }
 
+  /**
+   * Play or queue a Spotify URI (track, album, playlist, artist) on a
+   * speaker's group, through the household's linked Spotify account:
+   * - 'queue' adds it to the end of the queue;
+   * - 'next' inserts it after the current track (the speaker picks the spot);
+   * - 'now' inserts it next, switches the group to its queue if it was
+   *   playing something else, jumps to it and plays.
+   */
   async playSpotifyUri(speaker: string, spotifyUri: string, action: 'now' | 'queue' | 'next' = 'now'): Promise<void> {
-    try {
-      await this.api.get(`/${encodeURIComponent(speaker)}/spotify/${action}/${spotifyUri}`)
-    } catch (err) {
-      this.handleError(err, `playSpotifyUri(${speaker}, ${spotifyUri}, ${action})`)
-    }
+    await this.run(`playSpotifyUri(${speaker}, ${spotifyUri}, ${action})`, async () => {
+      const { device, uuid, ip } = await this.coordinatorOf(speaker)
+      const service = await this.getSpotifyService(ip)
+      const av = device.AVTransportService
+      const added = await av.AddURIToQueue({
+        InstanceID: 0,
+        EnqueuedURI: buildSpotifyQueueUri(spotifyUri, service.sid),
+        EnqueuedURIMetaData: escapeXml(buildSpotifyDidlMetadata(spotifyUri, service.serviceType)),
+        DesiredFirstTrackNumberEnqueued: 0,
+        EnqueueAsNext: action !== 'queue',
+      })
+      if (action !== 'now') return
+      const media = await av.GetMediaInfo({ InstanceID: 0 })
+      if (!text(media.CurrentURI).startsWith('x-rincon-queue:')) {
+        await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: `x-rincon-queue:${uuid}#0`, CurrentURIMetaData: '' })
+      }
+      await av.Seek({ InstanceID: 0, Unit: 'TRACK_NR', Target: String(added.FirstTrackNumberEnqueued) })
+      await av.Play({ InstanceID: 0, Speed: '1' })
+    })
   }
 }
 

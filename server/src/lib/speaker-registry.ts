@@ -6,20 +6,23 @@
  * each speaker is by definition the IP that speaker is bound to right now, so
  * this survives DHCP lease changes.
  *
- * Why not parse `absoluteAlbumArtUri` from node-sonos-http-api's /zones?
- *   - It can return stale IPs that worked when the album art URL was first built
- *     but no longer resolve after DHCP rotation.
- *   - When a speaker plays as part of a group, its absoluteAlbumArtUri can
- *     report the *group coordinator's* IP, not its own. This was the cause of
- *     the speaker-IP corruption bug fixed in PR #188.
+ * Grouping (which speakers play together, and which one leads) comes from the
+ * speakers themselves: any one of them answers ZoneGroupTopology with the
+ * whole household, every member's address included (`topology()`).
  *
  * Discovery strategies (tried in order):
+ *   0. SONOS_SPEAKER_HOSTS — addresses always probed first (comma-separated),
+ *      for networks where multicast is blocked, and for a stand-in speaker in
+ *      development.
  *   1. SSDP M-SEARCH on 239.255.255.250:1900 — single multicast packet, parse
  *      LOCATION headers, fetch device_description.xml from each responder.
  *      This is what the Sonos mobile app uses.
- *   2. Subnet scan fallback — if SSDP returns nothing in DISCOVERY_TIMEOUT_MS
- *      (some Docker/LXC bridges block multicast), enumerate the host's primary
- *      /24 and HEAD-probe :1400 in parallel. Slower but works on isolated bridges.
+ *   2. The previous snapshot's addresses, when nothing above answered.
+ *   3. Subnet scan — only when nothing at all was found: enumerate the host's
+ *      primary /24 and probe :1400 in parallel. Slower but works on isolated
+ *      bridges.
+ *   Whatever answered, the household's topology then fills in every speaker
+ *   SSDP missed (UDP loss is common).
  *
  * Refresh policy:
  *   - On startup (non-blocking, retried with backoff)
@@ -30,9 +33,8 @@
 import dgram from 'dgram'
 import { networkInterfaces } from 'os'
 import axios from 'axios'
-import { requestSonosHttpApiRestart } from './sonos-http-api-restarter.js'
-
-const SONOS_HTTP_API_URL = process.env.SONOS_API_URL || 'http://localhost:3003'
+import type { ZoneGroup, ZoneMember } from '@svrooij/sonos/lib/models'
+import { deviceAt } from './sonos-devices.js'
 
 export interface SpeakerInfo {
   uuid: string         // RINCON_xxxxxxxxxxxxx01400
@@ -58,6 +60,39 @@ const REFRESH_INTERVAL_MS = 5 * 60 * 1000   // 5 minutes
 const STARTUP_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000]
 const DEVICE_DESCRIPTION_TIMEOUT_MS = 1_500
 const SUBNET_SCAN_CONCURRENCY = 32
+// Zones and every state read ask for topology; one read serves a burst.
+const TOPOLOGY_CACHE_MS = 2_000
+
+/** SONOS_SPEAKER_HOSTS, read on each discovery so a test can set it. */
+function staticHosts(): string[] {
+  return (process.env.SONOS_SPEAKER_HOSTS ?? '')
+    .split(',')
+    .map(h => h.trim())
+    .filter(Boolean)
+}
+
+/** A speaker the topology names, as a registry entry. */
+function infoFromMember(m: ZoneMember): SpeakerInfo {
+  return { uuid: m.uuid, ip: m.host, room: m.name, model: 'Sonos', lastSeen: Date.now() }
+}
+
+/** The household's groups, as any one of these speakers reports them. */
+async function readTopology(hosts: string[]): Promise<ZoneGroup[] | null> {
+  for (const host of hosts) {
+    try {
+      return await deviceAt(host).ZoneGroupTopologyService.GetParsedZoneGroupState()
+    } catch { /* try the next speaker */ }
+  }
+  return null
+}
+
+/** The room a speaker plays in, and the speaker leading its group. */
+export interface ResolvedRoom {
+  /** The visible member for this room: its own volume and mute live here. */
+  player: SpeakerInfo
+  /** The group's coordinator: transport, queue and group volume live here. */
+  coordinator: SpeakerInfo
+}
 
 function normalizeRoomName(name: string): string {
   // Sonos room names can contain typographic apostrophes (Butler's vs Butler\u2019s)
@@ -206,6 +241,7 @@ class SpeakerRegistry {
   private lastSuccessfulRefresh = 0
   private startupRetryIndex = 0
   private startupRetryTimer: NodeJS.Timeout | null = null
+  private topologyCache: { at: number; groups: ZoneGroup[] } | null = null
 
   /** All known speakers, sorted by room name. Useful for diagnostics. */
   list(): SpeakerInfo[] {
@@ -241,61 +277,77 @@ class SpeakerRegistry {
   }
 
   /**
+   * The household's groups, read from any known speaker (cached for
+   * TOPOLOGY_CACHE_MS). Runs a discovery first when no speaker is known.
+   * Throws when no speaker answers.
+   */
+  async topology(): Promise<ZoneGroup[]> {
+    if (this.topologyCache && Date.now() - this.topologyCache.at < TOPOLOGY_CACHE_MS) {
+      return this.topologyCache.groups
+    }
+    if (this.byUuid.size === 0) await this.refresh()
+    const groups = await readTopology(this.list().map(s => s.ip))
+    if (!groups) {
+      this.topologyCache = null
+      throw new Error('No Sonos speaker answered on the network')
+    }
+    this.topologyCache = { at: Date.now(), groups }
+    return groups
+  }
+
+  /** Forget the cached topology, e.g. after joining or leaving a group. */
+  forgetTopology(): void {
+    this.topologyCache = null
+  }
+
+  /**
+   * A room's own speaker and its group's coordinator, from the topology.
+   * Matches the visible member by room name (satellites and the second of a
+   * stereo pair share it but are invisible). Null when no group has the room
+   * or no speaker answers.
+   */
+  async resolveRoom(roomName: string): Promise<ResolvedRoom | null> {
+    const target = normalizeRoomName(roomName)
+    let groups: ZoneGroup[]
+    try {
+      groups = await this.topology()
+    } catch {
+      return null
+    }
+    for (const group of groups) {
+      const visible = group.members.filter(m => !m.Invisible)
+      const member = visible.find(m => normalizeRoomName(m.name) === target)
+        ?? (normalizeRoomName(group.coordinator.name) === target ? group.coordinator : undefined)
+      if (!member) continue
+      return {
+        player: this.getByUuid(member.uuid) ?? infoFromMember(member),
+        coordinator: this.getByUuid(group.coordinator.uuid) ?? infoFromMember(group.coordinator),
+      }
+    }
+    return null
+  }
+
+  /**
    * Look up the **group coordinator** for a room name. This is the speaker
    * that owns the queue and accepts SOAP queue operations — surround/stereo
    * satellites share the same roomName but cannot accept queue ops directly.
    *
    * Resolution order:
-   *   1. Ask the topology source (node-sonos-http-api /zones) for the
-   *      coordinator UUID of the matching zone, then look that UUID up in
-   *      the registry for its current IP.
-   *   2. Fallback to local byRoom map if topology is unavailable (this loses
-   *      coordinator-vs-satellite distinction but at least returns *something*
-   *      when only one speaker exists for the room).
-   *   3. If still missing, force a discovery refresh and retry the topology
-   *      lookup once more — handles brand-new speakers whose IPs just changed.
+   *   1. The topology's coordinator for the group holding that room.
+   *   2. The local byRoom map, when no speaker answers topology (this loses
+   *      the coordinator-vs-satellite distinction but at least returns
+   *      *something* when only one speaker exists for the room).
+   *   3. If still missing, a fresh discovery, then both again.
    */
   async resolveByRoom(roomName: string): Promise<SpeakerInfo | null> {
-    const target = normalizeRoomName(roomName)
+    const viaTopology = await this.resolveRoom(roomName)
+    if (viaTopology) return viaTopology.coordinator
 
-    const fromTopology = async (): Promise<SpeakerInfo | null> => {
-      try {
-        const { data } = await axios.get<unknown[]>(`${SONOS_HTTP_API_URL}/zones`, { timeout: 3_000 })
-        if (!Array.isArray(data)) return null
-        for (const zone of data as Array<Record<string, unknown>>) {
-          const coord = zone.coordinator as Record<string, unknown> | undefined
-          const coordRoom = typeof coord?.roomName === 'string' ? coord.roomName : ''
-          const coordUuid = typeof coord?.uuid === 'string' ? coord.uuid : ''
-          if (!coordUuid) continue
-
-          // Direct coordinator-room match (the common case)
-          if (normalizeRoomName(coordRoom) === target) {
-            return this.getByUuid(coordUuid)
-          }
-          // Match against any member of the zone — the user may have asked
-          // for a satellite by name, but we still want the coordinator's IP
-          const members = (zone.members ?? []) as Array<Record<string, unknown>>
-          for (const m of members) {
-            const room = typeof m.roomName === 'string' ? m.roomName : ''
-            if (normalizeRoomName(room) === target) {
-              return this.getByUuid(coordUuid)
-            }
-          }
-        }
-      } catch { /* topology unavailable */ }
-      return null
-    }
-
-    const viaTopology = await fromTopology()
-    if (viaTopology) return viaTopology
-
-    // Fallback: local byRoom map (last-discovered wins; not coordinator-aware)
     const local = this.getByRoom(roomName)
     if (local) return local
 
-    // Last resort: force a fresh discovery and retry topology
     await this.refresh()
-    return (await fromTopology()) ?? this.getByRoom(roomName)
+    return (await this.resolveRoom(roomName))?.coordinator ?? this.getByRoom(roomName)
   }
 
   /**
@@ -350,19 +402,18 @@ class SpeakerRegistry {
       nextByRoom.set(normalizeRoomName(info.room), info.uuid)
     }
 
-    // Detect IP changes. node-sonos-http-api caches each player's baseUrl at
-    // construction and never refreshes it, so an IP change leaves it pinned
-    // to a dead address until the process restarts — kick it.
+    // Log IP changes. Every call looks the address up afresh, so nothing else
+    // needs to happen.
     for (const [uuid, next] of nextByUuid) {
       const prev = this.byUuid.get(uuid)
       if (prev && prev.ip !== next.ip) {
         console.log(`[SpeakerRegistry] ${next.room} IP changed: ${prev.ip} → ${next.ip}`)
-        requestSonosHttpApiRestart(`${next.room} IP ${prev.ip} → ${next.ip}`)
       }
     }
 
     this.byUuid = nextByUuid
     this.byRoom = nextByRoom
+    this.topologyCache = null
     this.lastSuccessfulRefresh = Date.now()
 
     if (process.env.DEBUG_SPEAKER_REGISTRY) {
@@ -371,103 +422,62 @@ class SpeakerRegistry {
   }
 
   private async discover(): Promise<SpeakerInfo[]> {
+    const speakers: SpeakerInfo[] = []
+    const found = new Set<string>()
+    const add = (list: Array<SpeakerInfo | null>): void => {
+      for (const s of list) {
+        if (s && !found.has(s.uuid)) { speakers.push(s); found.add(s.uuid) }
+      }
+    }
+
+    // 0. Addresses the owner named (SONOS_SPEAKER_HOSTS)
+    const fixed = staticHosts()
+    if (fixed.length > 0) add(await Promise.all(fixed.map(fetchSpeakerInfo)))
+
     // 1. SSDP M-SEARCH (fast path)
-    let speakers: SpeakerInfo[] = []
     try {
       const locations = await ssdpDiscover()
-      if (locations.size > 0) {
-        const ips = new Set<string>()
-        for (const loc of locations) {
-          const m = loc.match(/^https?:\/\/([\d.]+):/i)
-          if (m) ips.add(m[1])
-        }
-        speakers = (await Promise.all(Array.from(ips).map(fetchSpeakerInfo)))
-          .filter((s): s is SpeakerInfo => s !== null)
+      const ips = new Set<string>()
+      for (const loc of locations) {
+        const m = loc.match(/^https?:\/\/([\d.]+):/i)
+        if (m) ips.add(m[1])
       }
+      add(await Promise.all(Array.from(ips).map(fetchSpeakerInfo)))
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.warn('[SpeakerRegistry] SSDP discovery failed:', msg)
     }
 
-    // 2. Topology cross-check — ask node-sonos-http-api what UUIDs *should*
-    //    exist on the network and verify SSDP found them all. If any are
-    //    missing (UDP packet loss is common), first try the previously
-    //    known IPs for those UUIDs; only fall back to a full 254-IP subnet
-    //    scan when even the cached IPs don't answer.
-    //
-    //    The same UUIDs miss SSDP cycle after cycle in environments with
-    //    flaky multicast, so caching last-known IPs avoids burning seconds
-    //    of axios work probing every IP on the subnet every 5 minutes.
-    try {
-      const expected = await this.expectedUuidsFromTopology()
-      const found = new Set(speakers.map(s => s.uuid))
-      const missing = [...expected].filter(u => !found.has(u))
-      if (missing.length > 0) {
-        // First pass: probe known-good IPs from the previous snapshot.
-        const cachedIps = missing
-          .map(uuid => this.byUuid.get(uuid)?.ip)
-          .filter((ip): ip is string => typeof ip === 'string')
-        let recoveredFromCache = 0
-        if (cachedIps.length > 0) {
-          const probed = (await Promise.all(cachedIps.map(fetchSpeakerInfo)))
-            .filter((s): s is SpeakerInfo => s !== null)
-          for (const s of probed) {
-            if (!found.has(s.uuid)) {
-              speakers.push(s)
-              found.add(s.uuid)
-              recoveredFromCache++
-            }
-          }
-        }
-        const stillMissing = missing.filter(u => !found.has(u))
-        if (stillMissing.length === 0) {
-          if (recoveredFromCache > 0) {
-            console.log(`[SpeakerRegistry] SSDP missed ${missing.length} speaker(s); recovered all ${recoveredFromCache} from cached IPs`)
-          }
-        } else {
-          console.log(`[SpeakerRegistry] SSDP missed ${stillMissing.length} speaker(s) and cache could not recover them: ${stillMissing.join(', ')} — supplementing with subnet scan`)
-          const supplemental = await subnetScan()
-          for (const s of supplemental) {
-            if (!found.has(s.uuid)) {
-              speakers.push(s)
-              found.add(s.uuid)
-            }
-          }
-        }
-      }
-    } catch { /* topology unavailable — proceed with whatever SSDP found */ }
-
-    if (speakers.length > 0) return speakers
-
-    // 3. Last resort — full subnet scan (SSDP found nothing, topology
-    //    unavailable). Used on first boot in environments where multicast
-    //    is blocked entirely.
-    console.log('[SpeakerRegistry] SSDP yielded no speakers; falling back to full subnet scan')
-    try {
-      return await subnetScan()
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      console.warn('[SpeakerRegistry] subnet scan failed:', msg)
-      return []
+    // 2. The previous snapshot's addresses, so flaky multicast does not cost
+    //    a 254-address scan every five minutes.
+    if (speakers.length === 0 && this.byUuid.size > 0) {
+      add(await Promise.all(this.list().map(s => fetchSpeakerInfo(s.ip))))
     }
-  }
 
-  /** Read the set of speaker UUIDs that node-sonos-http-api can see. */
-  private async expectedUuidsFromTopology(): Promise<Set<string>> {
-    const uuids = new Set<string>()
-    try {
-      const { data } = await axios.get<unknown[]>(`${SONOS_HTTP_API_URL}/zones`, { timeout: 3_000 })
-      if (!Array.isArray(data)) return uuids
-      for (const zone of data as Array<Record<string, unknown>>) {
-        const coord = zone.coordinator as Record<string, unknown> | undefined
-        if (typeof coord?.uuid === 'string') uuids.add(coord.uuid)
-        const members = (zone.members ?? []) as Array<Record<string, unknown>>
-        for (const m of members) {
-          if (typeof m.uuid === 'string') uuids.add(m.uuid)
-        }
+    // 3. Last resort — full subnet scan. Used on first boot where multicast
+    //    is blocked entirely.
+    if (speakers.length === 0) {
+      console.log('[SpeakerRegistry] SSDP yielded no speakers; falling back to full subnet scan')
+      try {
+        add(await subnetScan())
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        console.warn('[SpeakerRegistry] subnet scan failed:', msg)
       }
-    } catch { /* topology unavailable */ }
-    return uuids
+    }
+    if (speakers.length === 0) return speakers
+
+    // Any speaker that answered knows the whole household: add every member
+    // SSDP missed, at the address the topology gives.
+    const groups = await readTopology(speakers.map(s => s.ip))
+    if (groups) {
+      const missed = groups.flatMap(g => g.members).filter(m => !found.has(m.uuid))
+      if (missed.length > 0 && process.env.DEBUG_SPEAKER_REGISTRY) {
+        console.log(`[SpeakerRegistry] topology added ${missed.map(m => m.name).join(', ')}`)
+      }
+      add(missed.map(infoFromMember))
+    }
+    return speakers
   }
 
   /** For diagnostics endpoints. */

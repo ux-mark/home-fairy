@@ -206,7 +206,7 @@ Every data point in Home Fairy exists to answer a question the user has -- or a 
 
 **Reframing:** Sonos data is best understood through the lens of "what does this cost me?" rather than playback state. The value comes from linking Sonos speakers to Kasa smart plugs via the `device_links` table and surfacing energy cost attribution.
 
-**Source:** node-sonos-http-api via sonos-client (playback state); Kasa plugs via device_links (energy cost)
+**Source:** the speakers via sonos-client (playback state); Kasa plugs via device_links (energy cost)
 **Tables:** `sonos_speakers` (configuration), `sonos_auto_play` (rules), `device_links` (speaker-to-plug associations)
 **Historised:** Playback state is transient. Energy data is historised via the linked Kasa plug's device_history entries.
 

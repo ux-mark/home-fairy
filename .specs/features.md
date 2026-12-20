@@ -287,6 +287,8 @@ Each section is collapsible. Sections auto-expand when they contain actionable i
 
 View all discovered Sonos speakers with playback state and connection status. Map speakers to rooms. Link Kasa plugs for energy tracking.
 
+Home Fairy talks to the speakers itself, on the home network: it finds them by multicast (as the Sonos app does), falls back to their last known addresses and then a scan of the network, and learns which speakers play together from the speakers themselves. Where multicast is blocked, `SONOS_SPEAKER_HOSTS` in the server's `.env` names speakers to try first. When no speaker answers, this screen says to check they are switched on and on the same network as Home Fairy.
+
 ---
 
 ## 11. Sonos Speaker Detail
@@ -542,4 +544,4 @@ It runs from your Mac, or from an agent in a production session you open in Code
 ### Deploy to another Pi from the Mac
 **Status**: available
 
-`PI_HOST=bog-witch@home-fairy.local bash deploy-to-pi.sh` deploys to (or, with `--check`, checks) a Pi other than the queen Pi. The PM2 config finds the Sonos API in whichever user's home it runs from, so the same files serve every Pi. A Release from Code Fairy ignores `PI_HOST` and goes only to the address its key is for.
+`PI_HOST=bog-witch@home-fairy.local bash deploy-to-pi.sh` deploys to (or, with `--check`, checks) a Pi other than the queen Pi. The same files serve every Pi: nothing in them names a user's home. A Release from Code Fairy ignores `PI_HOST` and goes only to the address its key is for.

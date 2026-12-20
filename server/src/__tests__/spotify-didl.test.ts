@@ -1,9 +1,8 @@
 /**
  * Unit tests for the in-house Spotify → Sonos translation: queue-form URIs,
  * SA_RINCON DIDL-Lite metadata, and parsing the Spotify service id out of a
- * ListAvailableServices SOAP response. These shapes mirror what
- * node-sonos-http-api's spotify action produces — the SOAP play-next path
- * must stay byte-compatible with them.
+ * ListAvailableServices SOAP response. These are the shapes Sonos accepts
+ * for Spotify content; every queueing path must stay byte-compatible with them.
  */
 
 import { test, describe } from 'node:test'

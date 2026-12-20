@@ -2,41 +2,38 @@
 
 ## Summary
 
-Spotify playback through Sonos requires URI format translation. Raw Spotify URIs (`spotify:track:...`) cannot be passed directly to Sonos's `setAVTransportURI`, `addToQueue`, or `playNext` endpoints — Sonos requires a proprietary URI format. `node-sonos-http-api` handles this translation natively via its `/spotify/{action}/{uri}` endpoint.
+Spotify playback through Sonos requires URI format translation. Raw Spotify URIs (`spotify:track:...`) cannot be passed directly to Sonos's `SetAVTransportURI` or `AddURIToQueue` — Sonos requires a proprietary URI format and SA_RINCON metadata. The server builds both itself (`server/src/lib/spotify-didl.ts`) and sends them to the group's coordinator through `@svrooij/sonos`.
 
 ## How It Works
 
-`node-sonos-http-api` exposes a `spotify` action at `/{speaker}/spotify/{action}/{uri}`:
+`sonosClient.playSpotifyUri(speaker, uri, action)` (`server/src/lib/sonos-client.ts`) sends `AddURIToQueue` to the room's group coordinator, with `DesiredFirstTrackNumberEnqueued=0`:
 
 | Action | Behaviour |
 |--------|-----------|
-| `now`  | Inserts at queue position `trackNo + 1`, seeks to it, and plays |
-| `next` | Inserts at queue position `trackNo + 1` without seeking |
-| `queue` | Appends to the end of the queue |
+| `now`  | Inserts after the current track (`EnqueueAsNext=1`), switches the group to its queue if it was playing something else, seeks to the track number the speaker reports (`FirstTrackNumberEnqueued`) and plays |
+| `next` | Inserts after the current track (`EnqueueAsNext=1`) without seeking |
+| `queue` | Appends to the end of the queue (`EnqueueAsNext=0`) |
 
-### Why `next` no longer goes through node-sonos-http-api
+### Why no position is ever sent
 
-The `next` action computes its insert position from **cached event state**
-(`coordinator.state.trackNo + 1`). When that cache is stale — observed
-2026-06-10 with a speaker grouped under another room's coordinator — the
-speaker rejects the AddURIToQueue call with a UPnP 500 until the cache
-catches up (4 of 8 fairylist tracks were dropped that way).
+An insert position computed from **cached state** (`trackNo + 1`) goes
+stale. Observed 2026-06-10 with a speaker grouped under another room's
+coordinator: the speaker rejected AddURIToQueue with a UPnP 500 until the
+cache caught up (4 of 8 fairylist tracks were dropped that way, through
+node-sonos-http-api's spotify action, which home-fairy no longer uses).
+With `DesiredFirstTrackNumberEnqueued=0` the speaker resolves "after the
+current track" or "at the end" itself.
 
-The server now performs Spotify `next` itself: `playSpotifyNext()` in
-`server/src/lib/sonos-queue.ts` builds the queue-form URI and SA_RINCON
-DIDL metadata (`server/src/lib/spotify-didl.ts`), resolves group members to
-their coordinator via the speaker registry, and issues `AddURIToQueue` with
-`EnqueueAsNext=1` and `DesiredFirstTrackNumberEnqueued=0` — the speaker
-resolves "after the current track" itself, so no cached position is
-involved. The Spotify service id is read once per process from a read-only
+`playSpotifyNext()` in `server/src/lib/sonos-queue.ts` does the same as
+`next` through the direct-SOAP helper, with the speaker registry's DHCP
+recovery. The Spotify service id is read once per process from a read-only
 `ListAvailableServices` call (`sonosClient.getSpotifyService`). If that
-lookup fails (e.g. Spotify unlinked), the code falls back to the HTTP API
-action. `queue` (append) still goes through node-sonos-http-api: it passes
-no position, so it has no staleness problem.
+lookup fails (e.g. Spotify unlinked), the request fails with that reason;
+there is no other way to play Spotify on the speakers.
 
 ### URI Translation
 
-node-sonos-http-api translates Spotify URIs as follows:
+`spotify-didl.ts` translates Spotify URIs as follows:
 
 | Spotify URI type | Sonos URI format |
 |-----------------|-----------------|
@@ -44,7 +41,7 @@ node-sonos-http-api translates Spotify URIs as follows:
 | `spotify:playlist:<id>` | `x-rincon-cpcontainer:0006206cspotify%3Aplaylist%3A<id>` |
 | `spotify:album:<id>` | `x-rincon-cpcontainer:0006206cspotify%3Aalbum%3A<id>` |
 
-The service ID (`sid`) is looked up dynamically from the Sonos system via `player.system.getServiceId('Spotify')`.
+The service ID (`sid`) is the Spotify entry in the household's `ListAvailableServices` answer.
 
 DIDL-Lite metadata is also generated using `SA_RINCON{serviceType}_X_#Svc{serviceType}-0-Token`.
 
@@ -65,7 +62,7 @@ DIDL-Lite metadata is also generated using `SA_RINCON{serviceType}_X_#Svc{servic
 ### Server
 
 - `sonosClient.playSpotifyUri(speaker, uri, action)` in `sonos-client.ts`:
-  Calls `/{speaker}/spotify/{action}/{encodedUri}` on node-sonos-http-api.
+  Sends `AddURIToQueue` (and, for `now`, the queue switch, seek and play) to the group's coordinator, as above.
 
 - `POST /sonos/play-spotify/:speaker` in `sonos.ts`:
   Accepts `{ uri: string, action?: 'now' | 'queue' | 'next' }`, validates URI prefix, calls `playSpotifyUri`.
@@ -110,5 +107,5 @@ curl -X POST http://localhost:3001/api/sonos/play-spotify/Living%20Room \
 ## Limitations
 
 - Spotify Connect device targeting is not needed — playback goes through the Sonos SMAPI integration, not the Spotify Connect API.
-- Token expiry: if the Spotify account is unlinked in the Sonos app, node-sonos-http-api will fail to resolve the service ID. The error will surface as a 502 from `/api/sonos/play-spotify/:speaker`.
-- node-sonos-http-api must be running at `SONOS_API_URL` (default: `http://localhost:3003`).
+- Token expiry: if the Spotify account is unlinked in the Sonos app, the service ID cannot be resolved. The error ("Spotify is not registered with this Sonos household") surfaces from `/api/sonos/play-spotify/:speaker`.
+- The service ID is cached for the life of the server process: relinking Spotify in the Sonos app needs a server restart.

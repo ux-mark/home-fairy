@@ -3,8 +3,8 @@
  * actions. Sonos reports Spotify queue items as
  * `x-sonos-spotify:spotify%3atrack%3a…?sid=12&flags=8232&sn=4` — those must be
  * normalised back to canonical `spotify:…` URIs before they can be re-queued
- * (node-sonos-http-api's spotify action builds the SA_RINCON DIDL metadata
- * that AddURIToQueue requires for music-service URIs). NAS tracks and
+ * (spotify-didl.ts builds the SA_RINCON DIDL metadata AddURIToQueue requires
+ * for music-service URIs from the canonical form). NAS tracks and
  * ContentDirectory container ids go through the direct SOAP path instead.
  */
 

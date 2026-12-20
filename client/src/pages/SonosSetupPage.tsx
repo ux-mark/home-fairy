@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Speaker, Wifi, WifiOff, Trash2, Plus, Plug, Link2, Info } from 'lucide-react'
+import { Speaker, Wifi, WifiOff, Trash2, Plus, Plug, Link2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import type { SonosZone, SonosSpeakerMapping, Room, KasaDevice } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -53,7 +53,7 @@ function ConnectionStatus() {
       <div className="mb-4 flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm">
         <WifiOff className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
         <span className="text-red-400">
-          Sonos API is unreachable. Make sure node-sonos-http-api is running and try again.
+          Could not check the Sonos speakers. Reload the page to try again.
         </span>
       </div>
     )
@@ -76,7 +76,9 @@ function ConnectionStatus() {
         <WifiOff className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
       )}
       <span className={cn('font-medium', isAvailable ? 'text-green-400' : 'text-red-400')}>
-        Sonos API {isAvailable ? 'connected' : 'unavailable'}
+        {isAvailable
+          ? 'Sonos speakers connected'
+          : 'No Sonos speakers reachable. Check they are switched on and on the same network as Home Fairy.'}
       </span>
     </div>
   )
@@ -375,26 +377,6 @@ export default function SonosSetupPage() {
       {/* Connection status */}
       <ConnectionStatus />
 
-      {/* DHCP reservation tip — Sonos speakers move between IPs as their DHCP leases renew,
-          and the music API caches the old address, so playback silently breaks. */}
-      <aside
-        aria-label="Sonos network tip"
-        className="mb-4 flex items-start gap-3 rounded-lg border border-fairy-500/20 bg-fairy-500/5 px-3 py-3 text-sm"
-      >
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-400" aria-hidden="true" />
-        <div>
-          <p className="font-medium text-heading">
-            Reserve a fixed IP for each speaker on your router.
-          </p>
-          <p className="mt-1 text-xs text-caption">
-            Sonos speakers can move between IPs when your router renews their DHCP leases, and the music
-            API caches the old address — which silently breaks playback until it's restarted. A DHCP
-            reservation (sometimes called a &ldquo;static lease&rdquo;) pins each speaker to one IP and
-            prevents this.
-          </p>
-        </div>
-      </aside>
-
       {/* Loading skeleton */}
       {isLoading ? (
         <div role="status" aria-label="Loading Sonos speakers">
@@ -449,8 +431,8 @@ export default function SonosSetupPage() {
             {zonesError ? (
               <EmptyState
                 icon={WifiOff}
-                message="Could not reach the Sonos API."
-                sub="Make sure node-sonos-http-api is running and your speakers are online."
+                message="Could not reach the Sonos speakers."
+                sub="Check they are switched on and on the same network as Home Fairy."
               >
                 <button
                   onClick={() => refetchZones()}
@@ -463,7 +445,7 @@ export default function SonosSetupPage() {
               <EmptyState
                 icon={Speaker}
                 message="No Sonos speakers found."
-                sub="Make sure node-sonos-http-api is running and your speakers are online."
+                sub="Check they are switched on and on the same network as Home Fairy."
               />
             ) : unassignedZones.length === 0 ? (
               <EmptyState

@@ -20,11 +20,10 @@ React SPA (PWA) --> Express API (port 3001)  |
                      +-----------------------+
 ```
 
-Three PM2-managed processes run on the Pi:
+Two PM2-managed processes run on the Pi:
 
-- **home-fairy** (port 3001) -- Express server with React SPA, SQLite database, Socket.io for real-time updates
+- **home-fairy** (port 3001) -- Express server with React SPA, SQLite database, Socket.io for real-time updates. It also talks to the Sonos speakers directly, through [@svrooij/sonos](https://github.com/svrooij/node-sonos-ts).
 - **kasa-sidecar** (port 3002) -- Python FastAPI service using python-kasa for direct local Kasa device communication
-- **sonos-http-api** (port 3003) -- [node-sonos-http-api](https://github.com/jishi/node-sonos-http-api) for Sonos speaker control. `deploy-to-pi.sh` applies the patches in `sonos-patches/` to this clone via `patch-package` — see `sonos-patches/README.md` for what they fix and why.
 
 ## Prerequisites
 
@@ -87,7 +86,7 @@ On first boot, integration credentials (Hubitat, LIFX, OpenWeather, Spotify) and
 # Build the client and the server
 npm run build
 
-# Start all three services with PM2
+# Start both services with PM2
 pm2 start ecosystem.config.cjs
 pm2 save
 ```
@@ -134,9 +133,8 @@ bash deploy-to-pi.sh --check           # read-only: Node, C++ toolchain, PM2, th
 ```
 
 This installs dependencies, sets up the Python venv for the Kasa sidecar,
-clones/updates `node-sonos-http-api`, builds the client and server, and
-calls `pm2 startOrReload` on `ecosystem.config.cjs` so the three services
-are started or zero-downtime-reloaded without disturbing any unrelated
+builds the client and server, and calls `pm2 startOrReload` on
+`ecosystem.config.cjs` so both services are started or zero-downtime-reloaded without disturbing any unrelated
 PM2 apps on the same daemon. The Pi's address is in `scripts/pi-ssh.sh`
 (`FAIRY_SSH_TARGET` overrides it).
 

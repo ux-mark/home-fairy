@@ -1,11 +1,9 @@
 /**
  * Builders for the Sonos-proprietary queue URI and DIDL-Lite metadata that
- * AddURIToQueue requires for Spotify content. Mirrors the translation
- * node-sonos-http-api performs in its spotify action (documented in
- * .specs/SPOTIFY_SONOS_PLAYBACK.md) so this server can issue the SOAP call
- * itself: the speaker then resolves the insert position, instead of the
- * HTTP API passing an explicit position computed from possibly-stale cached
- * playback state.
+ * AddURIToQueue requires for Spotify content (documented in
+ * .specs/SPOTIFY_SONOS_PLAYBACK.md), so this server issues the SOAP call
+ * itself and the speaker resolves the insert position, rather than anything
+ * passing an explicit position computed from possibly-stale playback state.
  */
 
 export interface SpotifyServiceInfo {

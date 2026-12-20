@@ -2,7 +2,7 @@
  * Tests for source-aware queueing: the queueItemOnSpeaker dispatch helper and
  * the sonos router's /queue/:speaker/{add,playnext,restore,save-as-fairylist}
  * endpoints. The sonos-client singleton and SpeakerRegistry are monkeypatched
- * so no Sonos hardware or node-sonos-http-api is needed.
+ * so no Sonos hardware is needed.
  */
 
 import { test, describe, before, beforeEach, after } from 'node:test'
@@ -126,14 +126,17 @@ describe('queueItemOnSpeaker dispatch', () => {
     assert.match(soapNextMetadata[0], /id="00030020spotify%3Atrack%3Aabc"/)
   })
 
-  test('spotify next falls back to the HTTP API action when the service lookup fails', async () => {
+  test('spotify next says Spotify is not linked, and queues nothing, when the service lookup fails', async () => {
     const original = sonosClient.getSpotifyService
     sonosClient.getSpotifyService = async () => {
       throw new Error('Spotify is not registered with this Sonos household')
     }
     try {
-      await queueItemOnSpeaker('Living Room', 'spotify:track:abc', 'next')
-      assert.deepEqual(calls, ['spotify:next:spotify:track:abc'])
+      await assert.rejects(
+        queueItemOnSpeaker('Living Room', 'spotify:track:abc', 'next'),
+        /Spotify is not registered/,
+      )
+      assert.deepEqual(calls, [])
     } finally {
       sonosClient.getSpotifyService = original
     }

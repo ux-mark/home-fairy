@@ -25,7 +25,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const PHASES = ['preflight', 'rollback_point', 'promote', 'snapshot', 'rehearse', 'deploy', 'verify']
-export const APPS = ['home-fairy', 'kasa-sidecar', 'sonos-http-api']
+export const APPS = ['home-fairy', 'kasa-sidecar']
 const RELEASE_BRANCH = 'main'
 const SOURCE_BRANCH = 'dev'
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
