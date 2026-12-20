@@ -15,7 +15,7 @@ import { lifxClient } from '../lib/lifx-client.js'
 import { hubitatClient } from '../lib/hubitat-client.js'
 import { kasaClient } from '../lib/kasa-client.js'
 import { twinklyClient } from '../lib/twinkly-client.js'
-import { fairyDeviceClient } from '../lib/fairy-device-client.js'
+import { fairyDevices, findFairyDeviceById } from '../lib/fairy-devices.js'
 import { mtaClient } from '../lib/mta-client.js'
 import { MTA_STOPS, searchStops } from '../lib/mta-stops.js'
 import { mtaIndicator } from '../lib/mta-indicator.js'
@@ -1508,15 +1508,12 @@ async function runAllOff(excludeRooms: string[] = []): Promise<string[]> {
         }
         return `Twinkly skip (no IP): ${row.device_label}`
       } else if (type === 'fairy') {
-        const dev = getOne<{ ip: string | null }>(
-          "SELECT json_extract(attributes, '$.IPAddress') as ip FROM hub_devices WHERE id = ?",
-          [row.device_id],
-        )
-        if (dev?.ip) {
-          await fairyDeviceClient.turnOff(dev.ip)
+        const dev = findFairyDeviceById(row.device_id)
+        if (dev?.address) {
+          await fairyDevices.turnOff(dev)
           return `Fairy off: ${row.device_label}`
         }
-        return `Fairy skip (no IP): ${row.device_label}`
+        return `Fairy skip (no address): ${row.device_label}`
       } else if (type.startsWith('kasa_')) {
         await kasaClient.sendCommand(row.device_id, 'off')
         return `Kasa off: ${row.device_label}`
@@ -1816,7 +1813,10 @@ router.post('/devices/:type/:id/check', async (req: Request, res: Response) => {
         break
       }
       case 'hub': {
-        await hubitatClient.getDevice(id)
+        // Fairy devices are the owner's own boards, not Hubitat's: ask the board.
+        const fairy = findFairyDeviceById(id)
+        if (fairy) await fairyDevices.ping(fairy)
+        else await hubitatClient.getDevice(id)
         online = true
         message = 'Device is reachable'
         break

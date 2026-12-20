@@ -4,6 +4,7 @@ import { getAll, getOne, run } from '../db/index.js'
 import { hubitatClient, type HubitatDevice } from '../lib/hubitat-client.js'
 import { deviceHealthService } from '../lib/device-health-service.js'
 import { emit } from '../lib/socket.js'
+import { fairyDevices, findFairyDeviceById } from '../lib/fairy-devices.js'
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production'
 
@@ -233,6 +234,31 @@ router.post('/devices/:id/command', async (req: Request, res: Response) => {
     }
 
     const deviceId = String(req.params.id)
+
+    // Fairy devices are the owner's own boards, created here: send to the board, not to Hubitat.
+    const fairy = findFairyDeviceById(deviceId)
+    if (fairy) {
+      const name = command.toLowerCase()
+      if (!['on', 'off', 'setlevel'].includes(name) || (name === 'setlevel' && !Number.isFinite(Number(value)))) {
+        res.status(400).json({ error: `A fairy device takes on, off or setLevel with a number, not ${command}` })
+        return
+      }
+      let result
+      try {
+        // fairyDevices records the device's health itself.
+        if (name === 'off') result = await fairyDevices.turnOff(fairy)
+        else if (name === 'on') result = await fairyDevices.turnOn(fairy, { brightness: typeof fairy.attributes.level === 'number' ? fairy.attributes.level : 100 })
+        else result = await fairyDevices.setLevel(fairy, Number(value))
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        res.status(502).json({ error: IS_PRODUCTION ? `${fairy.label} did not answer` : msg })
+        return
+      }
+      emit('device:command', { deviceId, command, value })
+      res.json({ success: true, result })
+      return
+    }
+
     let result: unknown
     if (value !== undefined) {
       result = await hubitatClient.sendCommandWithValue(
@@ -294,7 +320,7 @@ router.get('/device-rooms/:roomName', (req: Request, res: Response) => {
 const deviceRoomSchema = z.object({
   device_id: z.string().min(1),
   device_label: z.string().min(1),
-  device_type: z.enum(['motion', 'sensor', 'contact', 'temperature', 'switch', 'dimmer', 'light', 'lock', 'thermostat', 'unknown', 'kasa_plug', 'kasa_strip', 'kasa_outlet', 'kasa_switch', 'kasa_dimmer']),
+  device_type: z.enum(['motion', 'sensor', 'contact', 'temperature', 'switch', 'dimmer', 'light', 'lock', 'thermostat', 'unknown', 'twinkly', 'fairy', 'kasa_plug', 'kasa_strip', 'kasa_outlet', 'kasa_switch', 'kasa_dimmer']),
   room_name: z.string().min(1),
   config: z.record(z.string(), z.unknown()).optional(),
 })

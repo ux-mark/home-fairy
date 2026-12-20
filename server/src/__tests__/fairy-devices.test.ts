@@ -1,0 +1,226 @@
+/**
+ * Fairy devices: the micro-devices Fairy Strip (GET /set) beside the older
+ * DotStar board code (POST /command), chosen by attributes.boardCode.
+ *
+ * A fake board on 127.0.0.1 records every request, so these tests see exactly
+ * what Home Fairy sends a strip.
+ */
+import { test, describe, before, beforeEach, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import http from 'node:http'
+import express from 'express'
+import { AddressInfo } from 'node:net'
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fairy-devices-test-'))
+process.env.FAIRY_DB_PATH = path.join(tmpDir, 'test.sqlite')
+
+const { initDb, db, run, getOne } = await import('../db/index.js')
+const { fairyDevices, findFairyDeviceById, normaliseAddress, hexToRgb } = await import('../lib/fairy-devices.js')
+const { stripQuery } = await import('../lib/fairy-strip-client.js')
+const { default: hubitatRouter } = await import('../routes/hubitat.js')
+
+interface Seen { method: string; url: string; body: string }
+
+let board: http.Server
+let boardAddress: string
+let seen: Seen[] = []
+let reply = { message: 'Colour on at 40% brightness', brightness: 40, limited: false }
+
+let app: http.Server
+let appUrl: string
+
+function listen(server: http.Server): Promise<number> {
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
+}
+
+async function call(method: string, pathname: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(new URL(pathname, appUrl), {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await res.text()
+  return { status: res.status, body: text ? JSON.parse(text) : {} }
+}
+
+function addFairy(id: number, label: string, attributes: Record<string, unknown>) {
+  run(
+    "INSERT INTO hub_devices (id, label, device_type, attributes) VALUES (?, ?, 'fairy', ?)",
+    [id, label, JSON.stringify(attributes)],
+  )
+}
+
+function attributesOf(id: number): Record<string, unknown> {
+  return JSON.parse(getOne<{ attributes: string }>('SELECT attributes FROM hub_devices WHERE id = ?', [id])!.attributes)
+}
+
+before(async () => {
+  initDb()
+  board = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', c => { body += c })
+    req.on('end', () => {
+      seen.push({ method: req.method ?? '', url: req.url ?? '', body })
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify(req.url?.startsWith('/set') ? reply : { ok: true }))
+    })
+  })
+  boardAddress = `127.0.0.1:${await listen(board)}`
+
+  const e = express()
+  e.use(express.json())
+  e.use('/api/hubitat', hubitatRouter)
+  app = http.createServer(e)
+  appUrl = `http://127.0.0.1:${await listen(app)}`
+})
+
+beforeEach(() => {
+  seen = []
+  reply = { message: 'Colour on at 40% brightness', brightness: 40, limited: false }
+  run('DELETE FROM hub_devices')
+  run('DELETE FROM device_rooms')
+  run('DELETE FROM device_health')
+})
+
+after(() => {
+  board.close()
+  app.close()
+  db.close()
+  fs.rmSync(tmpDir, { recursive: true, force: true })
+})
+
+describe('addresses and settings', () => {
+  test('an address is a hostname or IP with an optional port, and nothing else', () => {
+    assert.equal(normaliseAddress('work-strip.fairy'), 'work-strip.fairy')
+    assert.equal(normaliseAddress(' Work-Strip.Fairy '), 'work-strip.fairy')
+    assert.equal(normaliseAddress('http://192.168.10.50/'), '192.168.10.50')
+    assert.equal(normaliseAddress('192.168.10.50:8080'), '192.168.10.50:8080')
+    assert.equal(normaliseAddress(''), null)
+    assert.equal(normaliseAddress('strip.fairy/set'), null)
+    assert.equal(normaliseAddress('user@strip.fairy'), null)
+    assert.equal(normaliseAddress('strip.fairy:99999'), null)
+    assert.equal(normaliseAddress('-strip'), null)
+  })
+
+  test('colours are read from #rrggbb', () => {
+    assert.deepEqual(hexToRgb('#ff8000'), { r: 255, g: 128, b: 0 })
+    assert.equal(hexToRgb('orange'), null)
+  })
+
+  test('every number sent to the strip is held to the range the board takes', () => {
+    assert.equal(stripQuery({ type: 'rgb', r: 300, g: -5, b: 12.6, bright: 140 }), 'type=rgb&r=255&g=0&b=13&bright=100')
+    assert.equal(stripQuery({ type: 'rainbow', repeat: 40, bright: 50 }), 'type=rainbow&repeat=16&bright=50')
+    assert.equal(stripQuery({ type: 'off' }), 'type=off')
+  })
+})
+
+describe('the micro-devices strip', () => {
+  test('on with a colour sends GET /set with rgb and brightness, and remembers it', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    const dev = findFairyDeviceById(-1)!
+    const result = await fairyDevices.turnOn(dev, { pattern: 'colour', colour: '#f08c0f', brightness: 40 })
+
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].method, 'GET')
+    assert.equal(seen[0].url, '/set?type=rgb&r=240&g=140&b=15&bright=40')
+    assert.equal(result.message, 'Colour on at 40% brightness')
+    const attrs = attributesOf(-1)
+    assert.equal(attrs.switch, 'on')
+    assert.equal(attrs.level, 40)
+    assert.deepEqual(attrs.lastSetting, { type: 'rgb', r: 240, g: 140, b: 15, bright: 40 })
+  })
+
+  test('rainbow sends its repeat; a power-limited reply is passed on, not treated as a failure', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    reply = { message: 'Rainbow on at 62% brightness, the most the power supply allows for it', brightness: 62, limited: true }
+    const result = await fairyDevices.turnOn(findFairyDeviceById(-1)!, { pattern: 'rainbow', repeat: 2, brightness: 100 })
+
+    assert.equal(seen[0].url, '/set?type=rainbow&repeat=2&bright=100')
+    assert.equal(result.limited, true)
+    const health = getOne<{ consecutive_failures: number }>("SELECT consecutive_failures FROM device_health WHERE device_type = 'hub' AND device_id = '-1'")
+    assert.ok(!health || health.consecutive_failures === 0)
+  })
+
+  test('brightness alone keeps what the strip last showed', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip', lastSetting: { type: 'rainbow', repeat: 3, bright: 80 } })
+    await fairyDevices.setLevel(findFairyDeviceById(-1)!, 25)
+    assert.equal(seen[0].url, '/set?type=rainbow&repeat=3&bright=25')
+  })
+
+  test('on with nothing remembered shows the board’s Morning colour', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    await fairyDevices.turnOn(findFairyDeviceById(-1)!, {})
+    assert.equal(seen[0].url, '/set?type=rgb&r=255&g=255&b=230&bright=100')
+  })
+
+  test('off sends type=off', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    await fairyDevices.turnOff(findFairyDeviceById(-1)!)
+    assert.equal(seen[0].url, '/set?type=off')
+    assert.equal(attributesOf(-1).switch, 'off')
+  })
+
+  test('the connectivity probe changes nothing on the board', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    await fairyDevices.ping(findFairyDeviceById(-1)!)
+    assert.equal(seen[0].url, '/set')
+  })
+})
+
+describe('the older board code', () => {
+  test('a device with no board code is the older code, driven exactly as before', async () => {
+    addFairy(-2, 'Long strip', { IPAddress: boardAddress })
+    const dev = findFairyDeviceById(-2)!
+    assert.equal(dev.boardCode, 'command')
+
+    await fairyDevices.turnOn(dev, { pattern: 'colour', colour: '#ff0000', brightness: 50 })
+    await fairyDevices.turnOff(dev)
+
+    assert.deepEqual(seen.map(s => [s.method, s.url, JSON.parse(s.body)]), [
+      ['POST', '/command', { bright: 127 }], // Math.round(50 * 2.55), as scenes always sent it
+      ['POST', '/command', { bright: 0 }],
+    ])
+  })
+})
+
+describe('POST /api/hubitat/devices/:id/command for a fairy device', () => {
+  test('goes to the board, not to Hubitat', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip', level: 60, lastSetting: { type: 'rgb', r: 1, g: 2, b: 3, bright: 60 } })
+    const on = await call('POST', '/api/hubitat/devices/-1/command', { command: 'on' })
+    assert.equal(on.status, 200)
+    const level = await call('POST', '/api/hubitat/devices/-1/command', { command: 'setLevel', value: 30 })
+    assert.equal(level.status, 200)
+    const off = await call('POST', '/api/hubitat/devices/-1/command', { command: 'off' })
+    assert.equal(off.status, 200)
+    assert.deepEqual(seen.map(s => s.url), [
+      '/set?type=rgb&r=1&g=2&b=3&bright=60',
+      '/set?type=rgb&r=1&g=2&b=3&bright=30',
+      '/set?type=off',
+    ])
+  })
+
+  test('refuses a command a fairy device has no meaning for', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+    const res = await call('POST', '/api/hubitat/devices/-1/command', { command: 'lock' })
+    assert.equal(res.status, 400)
+    assert.equal(seen.length, 0)
+  })
+
+  test('a board that does not answer is one failure, not two', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: '127.0.0.1:1', boardCode: 'strip' })
+    const res = await call('POST', '/api/hubitat/devices/-1/command', { command: 'off' })
+    assert.equal(res.status, 502)
+    const health = getOne<{ consecutive_failures: number }>("SELECT consecutive_failures FROM device_health WHERE device_type = 'hub' AND device_id = '-1'")
+    assert.equal(health?.consecutive_failures, 1)
+  })
+})
+
+test('a fairy device can be assigned to a room', async () => {
+  run("INSERT OR IGNORE INTO rooms (name) VALUES ('Office')")
+  addFairy(-1, 'Work strip', { IPAddress: boardAddress, boardCode: 'strip' })
+  const res = await call('POST', '/api/hubitat/device-rooms', { device_id: '-1', device_label: 'Work strip', device_type: 'fairy', room_name: 'Office' })
+  assert.equal(res.status, 201)
+})

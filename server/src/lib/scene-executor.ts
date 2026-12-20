@@ -3,7 +3,7 @@ import { notificationService } from './notification-service.js'
 import { hubitatClient } from './hubitat-client.js'
 import { kasaClient } from './kasa-client.js'
 import { twinklyClient } from './twinkly-client.js'
-import { fairyDeviceClient } from './fairy-device-client.js'
+import { fairyDevices, findFairyDeviceByLabel } from './fairy-devices.js'
 import { timerManager } from './timer-manager.js'
 import { getAll, getOne, run } from '../db/index.js'
 import { emit } from './socket.js'
@@ -58,8 +58,15 @@ interface TwinklyCommand {
 interface FairyDeviceCommand {
   type: 'fairy_device'
   name: string
+  /**
+   * 'off', or how to turn it on. For a micro-devices strip: 'colour' (with
+   * `color`) or 'rainbow' (with `value`, rainbows along the strip, 1–16). The
+   * older board code only takes brightness, whatever the command says.
+   */
   command: string
   brightness?: number
+  color?: string
+  value?: string | number
 }
 
 interface FairySceneCommand {
@@ -433,28 +440,30 @@ export async function activateScene(
         }
 
         case 'fairy_device': {
-          const fairyDev = getOne<{ id: string; ip: string | null }>(
-            "SELECT id, json_extract(attributes, '$.IPAddress') as ip FROM hub_devices WHERE label = ? AND device_type = 'fairy'",
-            [cmd.name],
-          )
-          if (fairyDev?.ip) {
+          const fairyDev = findFairyDeviceByLabel(cmd.name)
+          if (fairyDev?.address) {
             if (!deviceHealthService.isDeviceActive('hub', String(fairyDev.id))) {
               log(`Skipping deactivated device: ${cmd.name}`, undefined, undefined, undefined, parentLogId)
               break
             }
             try {
               const brightness = cmd.brightness ?? 100
-              if (cmd.command.toLowerCase() === 'off') {
-                await fairyDeviceClient.turnOff(fairyDev.ip)
+              const command = (cmd.command ?? '').toLowerCase()
+              if (command === 'off') {
+                await fairyDevices.turnOff(fairyDev)
+                log(`Fairy device ${cmd.name}: off`, undefined, undefined, undefined, parentLogId)
               } else {
-                await fairyDeviceClient.setBrightness(fairyDev.ip, Math.round(brightness * 2.55))
+                const result = await fairyDevices.turnOn(fairyDev, {
+                  pattern: command === 'rainbow' ? 'rainbow' : 'colour',
+                  colour: cmd.color,
+                  repeat: typeof cmd.value === 'number' ? cmd.value : cmd.value ? Number(cmd.value) : undefined,
+                  brightness,
+                })
+                log(`Fairy device ${cmd.name}: ${result.message ?? `${cmd.command} (brightness: ${brightness})`}`, undefined, undefined, undefined, parentLogId)
               }
-              log(`Fairy device ${cmd.name}: ${cmd.command} (brightness: ${brightness})`, undefined, undefined, undefined, parentLogId)
-              deviceHealthService.recordSuccess('hub', String(fairyDev.id))
             } catch (fairyErr) {
               const fairyMsg = fairyErr instanceof Error ? fairyErr.message : String(fairyErr)
               log(`Error executing Fairy device ${cmd.name}: ${fairyMsg}`, 'device_error', undefined, undefined, parentLogId)
-              deviceHealthService.recordFailure('hub', String(fairyDev.id), fairyMsg)
               throw fairyErr
             }
           } else {
@@ -705,18 +714,14 @@ export async function deactivateScene(sceneName: string, user?: { id: string; na
   await Promise.allSettled(
     fairyCommands.map(async cmd => {
       try {
-        const dev = getOne<{ id: string; ip: string | null }>(
-          "SELECT id, json_extract(attributes, '$.IPAddress') as ip FROM hub_devices WHERE label = ? AND device_type = 'fairy'",
-          [cmd.name],
-        )
-        if (!dev?.ip) return
+        const dev = findFairyDeviceByLabel(cmd.name)
+        if (!dev?.address) return
         if (!deviceHealthService.isDeviceActive('hub', String(dev.id))) {
           log(`Skipping deactivated device: ${cmd.name}`, undefined, undefined, undefined, parentLogId)
           return
         }
-        await fairyDeviceClient.turnOff(dev.ip)
+        await fairyDevices.turnOff(dev)
         log(`Turned off Fairy device: ${cmd.name}`, undefined, undefined, undefined, parentLogId)
-        deviceHealthService.recordSuccess('hub', String(dev.id))
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         log(`Error turning off Fairy device: ${msg}`, undefined, undefined, undefined, parentLogId)
