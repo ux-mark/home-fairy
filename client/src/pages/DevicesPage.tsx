@@ -28,6 +28,7 @@ import { FilterChip } from '@/components/ui/FilterChip'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { SkeletonList } from '@/components/ui/Skeleton'
+import { AddFairyStripDialog } from '@/components/fairy/FairyStripForm'
 import { Accordion } from '@/components/ui/Accordion'
 import { LucideIcon } from '@/components/ui/LucideIcon'
 
@@ -1137,7 +1138,16 @@ export default function DevicesPage() {
         <h1 className="text-heading text-lg font-semibold">All Devices</h1>
       </div>
 
-      <div className="mb-4 flex items-center justify-end gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-3">
+        <AddFairyStripDialog
+          onAdded={device => {
+            // Show the new strip: the Fairy filter, with its group open.
+            setSearch('')
+            setFilter('fairy')
+            const group = groupMode === 'type' ? 'fairy' : device.room_name ?? '__unassigned'
+            setOpenGroups(prev => new Set(prev).add(group))
+          }}
+        />
         <button
           onClick={() => {
             queryClient.invalidateQueries({ queryKey: ['lifx', 'lights'] })

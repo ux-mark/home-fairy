@@ -1,7 +1,7 @@
 # Project Spec
 
 ## Overview
-Home Fairy is a home automation control system with a React frontend and Express backend. Controls LIFX lights, Kasa smart plugs/strips (via python-kasa sidecar), Hubitat sensors, Twinkly decorative lights, fairy (ESP8266) devices, and Sonos speakers (directly, through @svrooij/sonos). Includes MTA subway tracking, weather indicators, energy monitoring, motion-based scene automation, and follow-me music.
+Home Fairy is a home automation control system with a React frontend and Express backend. Controls LIFX lights, Kasa smart plugs/strips (via python-kasa sidecar), Hubitat sensors, Twinkly decorative lights, fairy strips (the owner's Pico W strips: the micro-devices Fairy Strip code, and the longer DotStar strips' older code), and Sonos speakers (directly, through @svrooij/sonos). Includes MTA subway tracking, weather indicators, energy monitoring, motion-based scene automation, and follow-me music.
 
 ## Tech Stack
 - **Language**: TypeScript (frontend and backend)
@@ -30,7 +30,9 @@ home-fairy/
 │   ├── src/
 │   │   ├── routes/         lifx, rooms, scenes, lights, hubitat, kasa, sonos, motion, system, dashboard
 │   │   ├── lib/            lifx-client, hubitat-client, kasa-client, kasa-poller,
-│   │   │                   twinkly-client, fairy-device-client,
+│   │   │                   twinkly-client, fairy-device-client (older DotStar code),
+│   │   │                   fairy-strip-client (micro-devices /set), fairy-devices (one way to drive either),
+│   │   │                   fairy-discovery (finds strips on the network, follows a strip's MAC),
 │   │   │                   sonos-client, sonos-manager,
 │   │   │                   scene-executor, motion-handler, timer-manager, sun-mode-scheduler,
 │   │   │                   weather-client, weather-indicator, mta-client, mta-stops,
@@ -137,6 +139,7 @@ OPENWEATHER_API=          # OpenWeather API key
 API_TIMEOUT=10000
 KASA_SIDECAR_URL=         # Kasa sidecar URL (default: http://127.0.0.1:3002)
 SONOS_SPEAKER_HOSTS=      # Optional: Sonos speaker addresses to probe first, comma-separated (when multicast is blocked)
+FAIRY_STRIP_HOSTS=        # Optional: Fairy Strip addresses to try before scanning the Pi's own networks, comma-separated
 DEV_ADMIN_EMAIL=          # Dev only: the admin made on a database with no users (default dev@home-fairy.test)
 DEV_ADMIN_PASSWORD=       # Dev only (default fairy-dev-password)
 ```

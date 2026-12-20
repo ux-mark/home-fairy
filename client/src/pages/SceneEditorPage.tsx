@@ -22,8 +22,9 @@ import {
 } from 'lucide-react'
 import * as Tabs from '@radix-ui/react-tabs'
 import * as Switch from '@radix-ui/react-switch'
-import { api } from '@/lib/api'
+import { api, fairyBoardCode } from '@/lib/api'
 import type {
+  FairyBoardCode,
   Scene,
   SceneCommand,
   SceneRoom,
@@ -351,6 +352,162 @@ function DeviceToggleCard({
 
 // ── Fairy device card ────────────────────────────────────────────────────────
 
+// The Fairy Strip's own presets (micro-devices board/lights.py), so a scene
+// shows the same colours as the strip's page.
+const STRIP_PRESETS: Array<{ name: string; colour: string | null }> = [
+  { name: 'Morning', colour: '#ffffe6' },
+  { name: 'Afternoon', colour: '#e6b45a' },
+  { name: 'Evening', colour: '#f08c0f' },
+  { name: 'TV', colour: '#b4146e' },
+  { name: 'White', colour: '#ffffff' },
+  { name: 'Rainbow', colour: null },
+]
+const DEFAULT_STRIP_COLOUR = '#ffffe6'
+
+function stripSummary(command: string | undefined, colour: string | undefined): string {
+  if (command === 'rainbow') return 'Rainbow'
+  const preset = STRIP_PRESETS.find(p => p.colour && p.colour === (colour ?? DEFAULT_STRIP_COLOUR).toLowerCase())
+  return preset ? preset.name : 'Your colour'
+}
+
+/** A micro-devices Fairy Strip in a scene: a preset, rainbow or own colour, and brightness. */
+function FairyStripCard({
+  label,
+  isOn,
+  command,
+  colour,
+  brightness,
+  onToggle,
+  onChange,
+  deactivated,
+}: {
+  label: string
+  isOn: boolean
+  command: string | undefined
+  colour: string | undefined
+  brightness: number
+  onToggle: (on: boolean) => void
+  onChange: (change: { command?: 'colour' | 'rainbow'; color?: string; brightness?: number }) => void
+  deactivated?: boolean
+}) {
+  const isRainbow = command === 'rainbow'
+  const current = (colour ?? DEFAULT_STRIP_COLOUR).toLowerCase()
+  const isPreset = STRIP_PRESETS.some(p => p.colour === current)
+  return (
+    <div className="card rounded-xl border transition-colors">
+      <div className="flex items-center gap-3 p-4">
+        <span
+          aria-hidden="true"
+          className="h-6 w-6 shrink-0 rounded-full border border-white/20"
+          style={{
+            background: !isOn
+              ? 'transparent'
+              : isRainbow
+                ? 'conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)'
+                : current,
+          }}
+        />
+        <div className="min-w-0 flex-1">
+          <p className={cn('break-words text-sm font-medium', deactivated ? 'text-slate-500' : 'text-heading')}>
+            {label}
+            {deactivated && <span className="ml-1.5"><StatusBadge status="deactivated" /></span>}
+          </p>
+          <p className="text-xs text-caption">
+            {isOn ? `${stripSummary(command, colour)} at ${brightness}%` : 'Off'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onToggle(!isOn)}
+          className={cn(
+            'min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
+            isOn
+              ? 'bg-fairy-500/15 text-fairy-400'
+              : 'text-caption hover:bg-[var(--bg-tertiary)]',
+          )}
+          aria-label={`${isOn ? 'Remove' : 'Add'} ${label}`}
+        >
+          <Power className="h-5 w-5" />
+        </button>
+      </div>
+      {isOn && (
+        <div className="space-y-4 border-t p-4">
+          <div role="group" aria-label={`${label} colour`}>
+            <p className="mb-2 text-xs text-body">Colour</p>
+            <div className="flex flex-wrap gap-2">
+              {STRIP_PRESETS.map(preset => {
+                const selected = preset.colour === null ? isRainbow : !isRainbow && current === preset.colour
+                return (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      preset.colour === null
+                        ? onChange({ command: 'rainbow' })
+                        : onChange({ command: 'colour', color: preset.colour })
+                    }
+                    className={cn(
+                      'flex min-h-[44px] items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
+                      selected
+                        ? 'border-fairy-500 bg-fairy-500/10 text-heading'
+                        : 'border-[var(--border-secondary)] text-body hover:bg-[var(--bg-tertiary)]',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-4 rounded-full border border-white/20"
+                      style={{
+                        background: preset.colour ?? 'linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)',
+                      }}
+                    />
+                    {preset.name}
+                  </button>
+                )
+              })}
+              <label
+                className={cn(
+                  'relative flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-fairy-500',
+                  !isRainbow && !isPreset
+                    ? 'border-fairy-500 bg-fairy-500/10 text-heading'
+                    : 'border-[var(--border-secondary)] text-body hover:bg-[var(--bg-tertiary)]',
+                )}
+              >
+                <input
+                  type="color"
+                  value={current}
+                  onChange={e => onChange({ command: 'colour', color: e.target.value })}
+                  className="h-5 w-5 cursor-pointer rounded-full border-0 bg-transparent p-0"
+                  aria-label={`${label}: choose your own colour`}
+                />
+                Your colour
+              </label>
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs text-body">Brightness</span>
+              <span className="text-xs font-medium text-heading">{brightness}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={brightness}
+              onChange={e => onChange({ brightness: Number(e.target.value) })}
+              className="fairy-slider w-full"
+              aria-label={`${label} brightness`}
+            />
+            <p className="mt-1.5 text-xs text-caption">
+              The strip may run dimmer than this if its power supply can’t carry the colour at full brightness.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function FairyDeviceCard({
   label,
   isOn,
@@ -530,6 +687,21 @@ export default function SceneEditorPage() {
     queryKey: ['scenes'],
     queryFn: api.scenes.getAll,
   })
+
+  // Which board code each fairy device runs, by device id: a micro-devices
+  // strip takes colours and rainbows, the older code only brightness.
+  const { data: hubDevices } = useQuery({
+    queryKey: ['hubitat', 'devices'],
+    queryFn: api.hubitat.getDevices,
+    staleTime: 60_000,
+  })
+  const fairyBoardCodes = useMemo(() => {
+    const map = new Map<string, FairyBoardCode>()
+    for (const d of hubDevices ?? []) {
+      if (d.device_type === 'fairy') map.set(String(d.id), fairyBoardCode(d))
+    }
+    return map
+  }, [hubDevices])
 
   const { data: allDefaultScenes } = useQuery({
     queryKey: ['room-default-scenes'],
@@ -1059,7 +1231,7 @@ export default function SceneEditorPage() {
   )
 
   const handleFairyToggle = useCallback(
-    (device: DeviceRoomAssignment, on: boolean) => {
+    (device: DeviceRoomAssignment, on: boolean, boardCode: FairyBoardCode = 'command') => {
       setDeviceCommands(prev => {
         const filtered = prev.filter(
           c => !(c.type === 'fairy_device' && c.name === device.device_label),
@@ -1067,16 +1239,37 @@ export default function SceneEditorPage() {
         if (on) {
           return [
             ...filtered,
-            {
-              type: 'fairy_device' as const,
-              name: device.device_label,
-              command: 'Morning',
-              id: '100',
-            },
+            boardCode === 'strip'
+              ? {
+                  type: 'fairy_device' as const,
+                  name: device.device_label,
+                  command: 'colour',
+                  color: DEFAULT_STRIP_COLOUR,
+                  brightness: 100,
+                }
+              : {
+                  type: 'fairy_device' as const,
+                  name: device.device_label,
+                  command: 'Morning',
+                  id: '100',
+                },
           ]
         }
         return filtered
       })
+    },
+    [],
+  )
+
+  const handleStripChange = useCallback(
+    (device: DeviceRoomAssignment, change: { command?: 'colour' | 'rainbow'; color?: string; brightness?: number }) => {
+      setDeviceCommands(prev =>
+        prev.map(c =>
+          c.type === 'fairy_device' && c.name === device.device_label
+            ? { ...c, ...change, ...(change.command === 'rainbow' ? { value: c.value ?? 1 } : {}) }
+            : c,
+        ),
+      )
     },
     [],
   )
@@ -1449,6 +1642,23 @@ export default function SceneEditorPage() {
                       const isOn = !!cmd
                       const pattern = cmd?.command || 'Morning'
                       const rawBrightness = cmd?.brightness ?? 100
+                      const boardCode = fairyBoardCodes.get(String(device.device_id)) ?? 'command'
+
+                      if (boardCode === 'strip') {
+                        return (
+                          <FairyStripCard
+                            key={`fairy-${device.device_id}`}
+                            label={device.device_label}
+                            isOn={isOn}
+                            command={cmd?.command === 'rainbow' ? 'rainbow' : 'colour'}
+                            colour={cmd?.color}
+                            brightness={isNaN(rawBrightness) ? 100 : rawBrightness}
+                            onToggle={on => handleFairyToggle(device, on, 'strip')}
+                            onChange={change => handleStripChange(device, change)}
+                            deactivated={isHubDeviceDeactivated(String(device.device_id))}
+                          />
+                        )
+                      }
 
                       return (
                         <FairyDeviceCard

@@ -14,6 +14,7 @@ import { Accordion } from '@/components/ui/Accordion'
 import { PeriodSelector } from '@/components/ui/PeriodSelector'
 import type { Period } from '@/components/ui/PeriodSelector'
 import { useToast } from '@/hooks/useToast'
+import { FairyStripSettings } from '@/components/fairy/FairyStripForm'
 
 // ── Source metadata ────────────────────────────────────────────────────────────
 
@@ -1399,6 +1400,14 @@ function HubDeviceDetail({ id }: { id: string }) {
             </button>
           </div>
         </div>
+      )}
+
+      {/* ── Fairy strips: where to find it and which code it runs ─────────── */}
+      {device.device_type === 'fairy' && (
+        <FairyStripSettings
+          key={`${device.id}|${device.label}|${String(device.attributes?.IPAddress ?? '')}|${String(device.attributes?.boardCode ?? '')}`}
+          device={device}
+        />
       )}
 
       {/* ── 3. Headline insights ──────────────────────────────────────────── */}

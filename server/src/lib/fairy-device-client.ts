@@ -1,6 +1,7 @@
 /**
- * Fairy device (custom HTTP-based WiFi lights) client
- * These are ESP8266/ESP32-based lights controlled via HTTP
+ * Fairy device client for the older board code: the DotStar Pico strips, which
+ * take a JSON POST /command. The micro-devices Fairy Strip speaks a different
+ * protocol (fairy-strip-client.ts); fairy-devices.ts picks between them.
  */
 import axios from 'axios'
 
@@ -74,6 +75,19 @@ export const fairyDeviceClient = {
    */
   async runNamedCommand(ipAddress: string, commandData: FairyCommand) {
     return this.sendCommand(ipAddress, commandData)
+  },
+
+  /**
+   * Is the board on the network? Any HTTP answer counts, even an error status:
+   * the older board code has no known read-only route. Throws when nothing answers.
+   */
+  async probe(ipAddress: string) {
+    try {
+      await axios.get(`http://${ipAddress}/`, { timeout: 3000, validateStatus: () => true })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      throw new Error(`Fairy device at ${ipAddress} error: ${msg}`)
+    }
   },
 
   /**
