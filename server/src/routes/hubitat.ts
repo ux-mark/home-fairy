@@ -1,10 +1,18 @@
 import { Router, Request, Response } from 'express'
 import { z } from 'zod'
-import { getAll, getOne, run } from '../db/index.js'
+import { getAll, getOne, run, db } from '../db/index.js'
 import { hubitatClient, type HubitatDevice } from '../lib/hubitat-client.js'
 import { deviceHealthService } from '../lib/device-health-service.js'
 import { emit } from '../lib/socket.js'
-import { fairyDevices, findFairyDeviceById } from '../lib/fairy-devices.js'
+import {
+  BOARD_CODES,
+  WAVE_MS,
+  detectBoardCode,
+  fairyDevices,
+  findFairyDeviceById,
+  normaliseAddress,
+  waveHello,
+} from '../lib/fairy-devices.js'
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production'
 
@@ -215,6 +223,194 @@ router.get('/devices/:id', (req: Request, res: Response) => {
       capabilities: JSON.parse(row.capabilities),
       attributes: JSON.parse(row.attributes),
     })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    res.status(500).json({ error: IS_PRODUCTION ? 'Internal server error' : msg })
+  }
+})
+
+// ── Fairy devices: the owner's own strips, added here rather than synced ──────
+
+const addressField = z.string().transform((value, ctx) => {
+  const address = normaliseAddress(value)
+  if (!address) {
+    ctx.addIssue({ code: 'custom', message: 'Enter a name like work-strip.fairy or an address like 192.168.10.50, with no http:// or slashes' })
+    return z.NEVER
+  }
+  return address
+})
+const labelField = z.string().trim().min(1, 'Give the strip a name').max(60, 'Keep the name under 60 characters')
+const boardCodeField = z.enum(BOARD_CODES)
+
+const findSchema = z.object({ address: addressField })
+const waveSchema = z.object({ address: addressField, boardCode: boardCodeField })
+const createFairySchema = z.object({
+  label: labelField,
+  address: addressField,
+  boardCode: boardCodeField,
+  room_name: z.string().min(1).optional(),
+})
+const updateFairySchema = z.object({
+  label: labelField.optional(),
+  address: addressField.optional(),
+  boardCode: boardCodeField.optional(),
+})
+
+/** Field-level errors, so the form can put each one under its own field. */
+function fieldErrors(err: z.ZodError): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const issue of err.issues) {
+    const key = String(issue.path[0] ?? 'form')
+    if (!out[key]) out[key] = issue.message
+  }
+  return out
+}
+
+function fairyClash(label: string | undefined, address: string | undefined, exceptId?: number): Record<string, string> {
+  const errors: Record<string, string> = {}
+  if (label) {
+    const taken = getOne<{ id: number }>(
+      'SELECT id FROM hub_devices WHERE lower(label) = lower(?) AND id != ?',
+      [label, exceptId ?? 0],
+    )
+    if (taken) errors.label = `There's already a device called ${label}. Pick another name.`
+  }
+  if (address) {
+    const taken = getOne<{ label: string }>(
+      "SELECT label FROM hub_devices WHERE device_type = 'fairy' AND lower(json_extract(attributes, '$.IPAddress')) = ? AND id != ?",
+      [address, exceptId ?? 0],
+    )
+    if (taken) errors.address = `${taken.label} already uses ${address}.`
+  }
+  return errors
+}
+
+// POST /fairy-devices/find — what answers at an address? Changes nothing on the board.
+router.post('/fairy-devices/find', async (req: Request, res: Response) => {
+  const parsed = findSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Validation failed', fields: fieldErrors(parsed.error) })
+    return
+  }
+  const boardCode = await detectBoardCode(parsed.data.address)
+  res.json({ address: parsed.data.address, found: boardCode !== null, boardCode })
+})
+
+// POST /fairy-devices/wave — a three-second hello, so the owner can see which strip it is.
+router.post('/fairy-devices/wave', async (req: Request, res: Response) => {
+  const parsed = waveSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Validation failed', fields: fieldErrors(parsed.error) })
+    return
+  }
+  try {
+    await waveHello(parsed.data.address, parsed.data.boardCode)
+    res.json({ success: true, seconds: WAVE_MS / 1000 })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    res.status(502).json({ error: IS_PRODUCTION ? 'The strip did not answer' : msg })
+  }
+})
+
+// POST /fairy-devices — add a strip
+router.post('/fairy-devices', (req: Request, res: Response) => {
+  try {
+    const parsed = createFairySchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', fields: fieldErrors(parsed.error) })
+      return
+    }
+    const body = parsed.data
+    const clash = fairyClash(body.label, body.address)
+    if (Object.keys(clash).length) {
+      res.status(409).json({ error: 'Already in use', fields: clash })
+      return
+    }
+    if (body.room_name && !getOne('SELECT name FROM rooms WHERE name = ?', [body.room_name])) {
+      res.status(400).json({ error: 'Validation failed', fields: { room_name: `There is no room called ${body.room_name}` } })
+      return
+    }
+
+    // Devices made here have negative ids, so a Hubitat sync never mistakes them for its own.
+    const lowest = getOne<{ id: number | null }>('SELECT MIN(id) as id FROM hub_devices')?.id ?? 0
+    const id = Math.min(lowest, 0) - 1
+    const attributes = { IPAddress: body.address, boardCode: body.boardCode, switch: 'off' }
+
+    db.transaction(() => {
+      run(
+        `INSERT INTO hub_devices (id, label, device_name, device_type, capabilities, attributes)
+         VALUES (?, ?, ?, 'fairy', ?, ?)`,
+        [id, body.label, body.address, JSON.stringify(['Switch', 'SwitchLevel']), JSON.stringify(attributes)],
+      )
+      if (body.room_name) {
+        run(
+          `INSERT INTO device_rooms (device_id, device_label, device_type, room_name) VALUES (?, ?, 'fairy', ?)`,
+          [String(id), body.label, body.room_name],
+        )
+      }
+    })()
+
+    emit('device:added', { deviceId: String(id), label: body.label })
+    res.status(201).json({ id, label: body.label, device_type: 'fairy', attributes, room_name: body.room_name ?? null })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    res.status(500).json({ error: IS_PRODUCTION ? 'Internal server error' : msg })
+  }
+})
+
+// PATCH /fairy-devices/:id — change a strip's name, address or board code
+router.patch('/fairy-devices/:id', (req: Request, res: Response) => {
+  try {
+    const device = findFairyDeviceById(String(req.params.id))
+    if (!device) {
+      res.status(404).json({ error: 'Fairy device not found' })
+      return
+    }
+    const parsed = updateFairySchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', fields: fieldErrors(parsed.error) })
+      return
+    }
+    const body = parsed.data
+    const clash = fairyClash(body.label, body.address, device.id)
+    if (Object.keys(clash).length) {
+      res.status(409).json({ error: 'Already in use', fields: clash })
+      return
+    }
+
+    const label = body.label ?? device.label
+    const attributes = {
+      ...device.attributes,
+      ...(body.address ? { IPAddress: body.address } : {}),
+      ...(body.boardCode ? { boardCode: body.boardCode } : {}),
+    }
+
+    db.transaction(() => {
+      run(
+        "UPDATE hub_devices SET label = ?, device_name = ?, attributes = ?, updated_at = datetime('now') WHERE id = ?",
+        [label, attributes.IPAddress ?? null, JSON.stringify(attributes), device.id],
+      )
+      if (label !== device.label) {
+        run('UPDATE device_rooms SET device_label = ? WHERE device_id = ?', [label, String(device.id)])
+        // Scenes name their fairy devices by label: carry the new name into them.
+        const scenes = getAll<{ name: string; commands: string }>('SELECT name, commands FROM scenes')
+        for (const scene of scenes) {
+          let commands: Array<Record<string, unknown>>
+          try { commands = JSON.parse(scene.commands) } catch { continue }
+          if (!Array.isArray(commands)) continue
+          let changed = false
+          for (const cmd of commands) {
+            if (cmd?.type === 'fairy_device' && cmd.name === device.label) {
+              cmd.name = label
+              changed = true
+            }
+          }
+          if (changed) run('UPDATE scenes SET commands = ? WHERE name = ?', [JSON.stringify(commands), scene.name])
+        }
+      }
+    })()
+
+    res.json({ id: device.id, label, device_type: 'fairy', attributes })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     res.status(500).json({ error: IS_PRODUCTION ? 'Internal server error' : msg })

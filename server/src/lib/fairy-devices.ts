@@ -156,6 +156,42 @@ export interface FairyResult {
   limited?: boolean
 }
 
+/**
+ * Which board code answers at an address, without changing anything on it:
+ * 'strip' when /set answers in the micro-devices JSON, 'command' when the board
+ * answers but not like that, null when nothing answers.
+ */
+export async function detectBoardCode(address: string): Promise<BoardCode | null> {
+  try {
+    await fairyStripClient.ping(address)
+    return 'strip'
+  } catch {
+    // Not a micro-devices strip, or not there at all.
+  }
+  try {
+    await fairyDeviceClient.probe(address)
+    return 'command'
+  } catch {
+    return null
+  }
+}
+
+export const WAVE_MS = 3000
+
+/**
+ * A short hello so the owner can see which strip an address belongs to: a
+ * rainbow (or full brightness on the older code) for three seconds, then off.
+ */
+export async function waveHello(address: string, boardCode: BoardCode, waitMs = WAVE_MS): Promise<void> {
+  if (boardCode === 'strip') {
+    await fairyStripClient.set(address, { type: 'rainbow', repeat: 1, bright: 40 })
+  } else {
+    await fairyDeviceClient.setBrightness(address, 255)
+  }
+  const off = () => (boardCode === 'strip' ? fairyStripClient.turnOff(address) : fairyDeviceClient.turnOff(address))
+  setTimeout(() => { off().catch(() => { /* the hello is a courtesy; a missed off is harmless */ }) }, waitMs).unref?.()
+}
+
 export const fairyDevices = {
   async turnOn(device: FairyDevice, options: FairyOnOptions = {}): Promise<FairyResult> {
     const address = requireAddress(device)

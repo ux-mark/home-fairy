@@ -224,3 +224,92 @@ test('a fairy device can be assigned to a room', async () => {
   const res = await call('POST', '/api/hubitat/device-rooms', { device_id: '-1', device_label: 'Work strip', device_type: 'fairy', room_name: 'Office' })
   assert.equal(res.status, 201)
 })
+
+describe('adding and editing strips', () => {
+  test('find tells a micro-devices strip from the older code, and from nothing at all', async () => {
+    const strip = await call('POST', '/api/hubitat/fairy-devices/find', { address: boardAddress })
+    assert.deepEqual(strip.body, { address: boardAddress, found: true, boardCode: 'strip' })
+
+    const older = http.createServer((_req, res) => { res.statusCode = 404; res.end('Not found') })
+    const olderAddress = `127.0.0.1:${await listen(older)}`
+    try {
+      const res = await call('POST', '/api/hubitat/fairy-devices/find', { address: olderAddress })
+      assert.equal(res.body.boardCode, 'command')
+    } finally {
+      older.close()
+    }
+
+    const none = await call('POST', '/api/hubitat/fairy-devices/find', { address: '127.0.0.1:1' })
+    assert.deepEqual(none.body, { address: '127.0.0.1:1', found: false, boardCode: null })
+  })
+
+  test('find refuses an address the server could not use, with the reason under the field', async () => {
+    const res = await call('POST', '/api/hubitat/fairy-devices/find', { address: 'http://strip.fairy/set?x' })
+    assert.equal(res.status, 400)
+    assert.match(String((res.body.fields as Record<string, string>).address), /work-strip\.fairy/)
+  })
+
+  test('wave hello lights a rainbow on the strip', async () => {
+    const res = await call('POST', '/api/hubitat/fairy-devices/wave', { address: boardAddress, boardCode: 'strip' })
+    assert.equal(res.status, 200)
+    assert.equal(seen[0].url, '/set?type=rainbow&repeat=1&bright=40')
+  })
+
+  test('add makes a fairy device with a negative id, its board code, and its room', async () => {
+    run("INSERT OR IGNORE INTO rooms (name) VALUES ('Office')")
+    run("INSERT INTO hub_devices (id, label, device_type) VALUES (-3, 'Long strip', 'fairy')")
+    const res = await call('POST', '/api/hubitat/fairy-devices', {
+      label: ' Work strip ', address: 'Work-Strip.fairy', boardCode: 'strip', room_name: 'Office',
+    })
+    assert.equal(res.status, 201)
+    assert.equal(res.body.id, -4)
+    const dev = findFairyDeviceById(-4)!
+    assert.equal(dev.label, 'Work strip')
+    assert.equal(dev.address, 'work-strip.fairy')
+    assert.equal(dev.boardCode, 'strip')
+    const room = getOne<{ room_name: string; device_type: string }>("SELECT room_name, device_type FROM device_rooms WHERE device_id = '-4'")
+    assert.deepEqual({ ...room }, { room_name: 'Office', device_type: 'fairy' })
+  })
+
+  test('add refuses a name or address already in use, saying which', async () => {
+    addFairy(-1, 'Work strip', { IPAddress: 'work-strip.fairy', boardCode: 'strip' })
+    const res = await call('POST', '/api/hubitat/fairy-devices', { label: 'work STRIP', address: 'work-strip.fairy', boardCode: 'strip' })
+    assert.equal(res.status, 409)
+    const fields = res.body.fields as Record<string, string>
+    assert.match(fields.label, /already a device called/)
+    assert.match(fields.address, /Work strip already uses work-strip\.fairy/)
+  })
+
+  test('add puts each missing field’s reason under that field', async () => {
+    const res = await call('POST', '/api/hubitat/fairy-devices', { label: '', address: '', boardCode: 'neopixel' })
+    assert.equal(res.status, 400)
+    assert.deepEqual(Object.keys(res.body.fields as object).sort(), ['address', 'boardCode', 'label'])
+  })
+
+  test('edit changes the board code and address, and a new name reaches rooms and scenes', async () => {
+    run("INSERT OR IGNORE INTO rooms (name) VALUES ('Office')")
+    addFairy(-1, 'Long strip', { IPAddress: '192.168.10.60', level: 70 })
+    run("INSERT INTO device_rooms (device_id, device_label, device_type, room_name) VALUES ('-1', 'Long strip', 'fairy', 'Office')")
+    run(
+      "INSERT INTO scenes (name, commands) VALUES ('Evening', ?)",
+      [JSON.stringify([{ type: 'fairy_device', name: 'Long strip', command: 'on', brightness: 70 }, { type: 'twinkly', name: 'Long strip', command: 'on' }])],
+    )
+
+    const res = await call('PATCH', '/api/hubitat/fairy-devices/-1', { label: 'Hall strip', address: 'hall-strip.fairy', boardCode: 'strip' })
+    assert.equal(res.status, 200)
+
+    const dev = findFairyDeviceById(-1)!
+    assert.deepEqual([dev.label, dev.address, dev.boardCode, dev.attributes.level], ['Hall strip', 'hall-strip.fairy', 'strip', 70])
+    assert.equal(getOne<{ device_label: string }>("SELECT device_label FROM device_rooms WHERE device_id = '-1'")?.device_label, 'Hall strip')
+    const commands = JSON.parse(getOne<{ commands: string }>("SELECT commands FROM scenes WHERE name = 'Evening'")!.commands)
+    assert.equal(commands[0].name, 'Hall strip')
+    assert.equal(commands[1].name, 'Long strip', 'only fairy_device commands follow the rename')
+    run("DELETE FROM scenes WHERE name = 'Evening'")
+  })
+
+  test('edit refuses a device that is not a fairy device', async () => {
+    run("INSERT INTO hub_devices (id, label, device_type) VALUES (42, 'Lamp', 'switch')")
+    const res = await call('PATCH', '/api/hubitat/fairy-devices/42', { boardCode: 'strip' })
+    assert.equal(res.status, 404)
+  })
+})
