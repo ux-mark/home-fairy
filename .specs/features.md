@@ -153,6 +153,8 @@ Add LIFX lights with per-light control: power, brightness, colour (hue + saturat
 
 Add commands for Hubitat devices, Twinkly lights, Fairy devices, and Kasa smart plugs. Configure on/off/dim levels per device, grouped by room.
 
+A Fairy Strip (micro-devices code) gets the strip's own presets (Morning, Afternoon, Evening, TV, White, Rainbow), a colour of your own, and brightness; the strip may limit brightness to stay within its power supply. The longer DotStar strips on the older code keep on/off and brightness.
+
 ### Scene Settings
 **Status**: available
 
@@ -196,6 +198,11 @@ Search devices by name. Toggle lights and Kasa plugs on/off directly from the li
 
 Devices marked as unreachable are excluded from scenes and automations. View them in the Deactivated filter tab.
 
+### Add Fairy Strip
+**Status**: available
+
+Add one of the owner's Pico strips from the Devices page without knowing its address: Home Fairy searches the network and lists the strips it finds, each with Wave hello (a three-second rainbow) to tell which is which, and the strips already added. Pick one, name it, put it in a room. Enter an address instead for the longer DotStar strips, which the search does not find; Home Fairy works out which code the board runs. Once a strip has answered, Home Fairy knows it by its network card, so if its address changes it finds it again by itself.
+
 ---
 
 ## 7. Device Detail
@@ -204,6 +211,8 @@ Devices marked as unreachable are excluded from scenes and automations. View the
 **Status**: available
 
 View label, type, status, and room assignment. Rename inline.
+
+A fairy strip also has Strip settings: its name, address and board code, with Wave hello. Renaming a strip carries the new name into its room and its scenes.
 
 ### At-a-Glance Insights
 **Status**: available
