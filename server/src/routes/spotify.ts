@@ -5,6 +5,9 @@ import {
   SpotifyApiError,
   fetchPublicPlaylistMetadata,
   parsePlaylistInput,
+  safeReturnPath,
+  rememberSignIn,
+  takeSignIn,
   type SpotifyArtist,
 } from '../lib/spotify-client.js'
 import { musicBrainzClient, type ArtistCountryRow } from '../lib/musicbrainz-client.js'
@@ -18,40 +21,58 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production'
 function handleError(res: Response, err: unknown): void {
   if (err instanceof SpotifyApiError) {
     const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500
-    res.status(status).json({ error: err.message })
+    res.status(status).json(err.code ? { error: err.message, code: err.code } : { error: err.message })
     return
   }
   const msg = err instanceof Error ? err.message : String(err)
   res.status(500).json({ error: IS_PRODUCTION ? 'Internal server error' : msg })
 }
 
-// GET /spotify/auth — initiate OAuth flow (no auth required, this starts the login)
-router.get('/auth', (_req: Request, res: Response) => {
+const DEFAULT_RETURN_PATH = '/settings'
+
+/** `path` with `spotify=<outcome>` added, keeping its own query and hash. */
+export function withSpotifyOutcome(path: string, outcome: 'connected' | 'cancelled' | 'failed'): string {
+  const url = new URL(path, 'http://home-fairy.invalid')
+  url.searchParams.set('spotify', outcome)
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
+// GET /spotify/auth?return=/path — start Spotify's sign-in (no auth required,
+// this starts the login). `return` is where the callback brings the owner back.
+router.get('/auth', (req: Request, res: Response) => {
   if (!spotifyClient.isConfigured()) {
     res.status(503).json({ error: 'Spotify is not configured — set Client ID and Client Secret in Settings' })
     return
   }
   try {
-    const authUrl = spotifyClient.getAuthUrl()
-    res.redirect(authUrl)
+    const returnTo = safeReturnPath(req.query.return) ?? DEFAULT_RETURN_PATH
+    res.redirect(spotifyClient.getAuthUrl(rememberSignIn(returnTo)))
   } catch (err) {
     handleError(res, err)
   }
 })
 
-// GET /spotify/callback — handle OAuth redirect (no auth required, called by Spotify)
+// GET /spotify/callback — Spotify sends the owner back here (no auth required,
+// called by Spotify). Always ends on a page of the app, never on raw JSON.
 router.get('/callback', async (req: Request, res: Response) => {
-  const code = req.query.code as string | undefined
+  const returnTo = takeSignIn(req.query.state)
+  if (!returnTo) {
+    // Not a sign-in this server started (or one from before a restart).
+    res.redirect(withSpotifyOutcome(DEFAULT_RETURN_PATH, 'failed'))
+    return
+  }
+  const code = typeof req.query.code === 'string' ? req.query.code : undefined
   if (!code) {
-    res.status(400).json({ error: 'Missing authorization code' })
+    // The owner pressed Cancel on Spotify's page (error=access_denied).
+    res.redirect(withSpotifyOutcome(returnTo, req.query.error === 'access_denied' ? 'cancelled' : 'failed'))
     return
   }
   try {
     await spotifyClient.handleCallback(code)
-    // Redirect to frontend settings page after successful OAuth
-    res.redirect('/settings?spotify=connected')
+    res.redirect(withSpotifyOutcome(returnTo, 'connected'))
   } catch (err) {
-    handleError(res, err)
+    console.warn('[spotify] sign-in failed:', err instanceof Error ? err.message : String(err))
+    res.redirect(withSpotifyOutcome(returnTo, 'failed'))
   }
 })
 
