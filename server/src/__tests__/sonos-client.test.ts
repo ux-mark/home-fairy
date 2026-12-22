@@ -323,6 +323,27 @@ describe('queue and library', () => {
   })
 })
 
+describe('picking a queue track', () => {
+  test('on the queue already, it only jumps to the track', async () => {
+    stubFor('10.0.0.2').reads.GetMediaInfo = { CurrentURI: 'x-rincon-queue:RINCON_K#0' }
+    await sonosClient.playQueueTrack('Living Room', 4)
+    assert.deepEqual(stubFor('10.0.0.2').calls.map(([m]) => m), ['GetMediaInfo', 'Seek'])
+    assert.deepEqual(stubFor('10.0.0.2').calls[1][1], { InstanceID: 0, Unit: 'TRACK_NR', Target: '4' })
+  })
+
+  test('while radio plays, it switches the group to its queue, jumps and plays', async () => {
+    stubFor('10.0.0.5').reads.GetMediaInfo = { CurrentURI: 'x-sonosapi-stream:tunein%3a6702?sid=303&flags=8232&sn=10' }
+    await sonosClient.playQueueTrack('Loo', 2)
+    const calls = stubFor('10.0.0.5').calls.map(([m, i]) => [m, (i as { CurrentURI?: string; Target?: string }).CurrentURI ?? (i as { Target?: string }).Target])
+    assert.deepEqual(calls, [
+      ['GetMediaInfo', undefined],
+      ['SetAVTransportURI', 'x-rincon-queue:RINCON_O#0'],
+      ['Seek', '2'],
+      ['Play', undefined],
+    ])
+  })
+})
+
 describe('spotify', () => {
   test("'now' inserts next, switches to the queue, jumps to it and plays", async () => {
     const stub = stubFor('10.0.0.2')

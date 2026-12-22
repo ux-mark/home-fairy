@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { CheckCircle, AlertCircle, AlertTriangle, Pencil } from 'lucide-react'
 import * as Switch from '@radix-ui/react-switch'
-import { api } from '@/lib/api'
+import { api, spotifySignInHref } from '@/lib/api'
 import type { AutoPlayRule } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/useToast'
@@ -90,19 +90,10 @@ function ToggleSwitch({
 
 // ── Spotify connection ───────────────────────────────────────────────────────
 
-function SpotifyConnectionSection() {
+/** Which Spotify account is signed in, with Reconnect and Disconnect. Settings shows it first in Music. */
+export function SpotifyConnectionSection() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
-  const location = useLocation()
-
-  // Handle ?spotify=connected redirect from OAuth
-  useEffect(() => {
-    const params = new URLSearchParams(location.search)
-    if (params.get('spotify') === 'connected') {
-      toast({ message: 'Spotify connected successfully' })
-      window.history.replaceState({}, '', location.pathname)
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: status, isLoading } = useQuery({
     queryKey: ['spotify', 'status'],
@@ -120,11 +111,26 @@ function SpotifyConnectionSection() {
   })
 
   return (
-    <Section title="Spotify">
+    <Section title="Spotify account">
       {isLoading ? (
         <div className="flex items-center gap-2 text-sm text-caption">
           <span className="inline-block h-2 w-2 rounded-full bg-[var(--bg-tertiary)]" aria-hidden="true" />
           Checking Spotify connection...
+        </div>
+      ) : status?.connected && status.needs_reconnect ? (
+        <div className="space-y-3">
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-400" role="status">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Spotify has signed Home Fairy out. Reconnect to bring your playlists and search back. There's no need to disconnect first.</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={spotifySignInHref('/settings?section=music')}
+              className="inline-flex items-center rounded-lg px-4 py-2 min-h-[44px] bg-fairy-500 text-white text-sm font-medium hover:bg-fairy-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+            >
+              Reconnect Spotify
+            </a>
+          </div>
         </div>
       ) : status?.connected ? (
         <div className="space-y-3">
@@ -142,7 +148,7 @@ function SpotifyConnectionSection() {
           )}
           <div className="flex flex-wrap gap-2">
             <a
-              href="/api/spotify/auth"
+              href={spotifySignInHref('/settings?section=music')}
               className={
                 status.needs_reauth
                   ? 'inline-flex items-center rounded-lg px-4 py-2 min-h-[44px] bg-fairy-500 text-white text-sm font-medium hover:bg-fairy-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500'
@@ -166,7 +172,7 @@ function SpotifyConnectionSection() {
             Connect your Spotify account to browse playlists and control playback.
           </p>
           <a
-            href="/api/spotify/auth"
+            href={spotifySignInHref('/settings?section=music')}
             className="inline-flex items-center rounded-lg px-4 py-2 min-h-[44px] bg-fairy-500 text-white text-sm font-medium hover:bg-fairy-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
           >
             Connect Spotify
@@ -284,8 +290,6 @@ export function MusicSection() {
         <SonosConnectionStatus />
       </Section>
 
-      {/* Spotify connection */}
-      <SpotifyConnectionSection />
 
       {/* Follow-me toggle */}
       <Section title="Follow-me music">

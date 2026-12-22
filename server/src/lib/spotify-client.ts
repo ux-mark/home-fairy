@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import axios, { type AxiosInstance, AxiosError } from 'axios'
 import { db } from '../db/index.js'
 import { getSpotify } from './settings-store.js'
@@ -52,13 +53,60 @@ const SPOTIFY_SCOPES = [
   'playlist-modify-private',
 ].join(' ')
 
+/**
+ * `reconnect`: Spotify refused the saved sign-in (its refresh token was
+ * revoked or replaced). Nothing the app retries can mend that; only the
+ * owner signing in again does, so screens offer Reconnect, not Retry.
+ */
+export type SpotifyErrorCode = 'reconnect'
+
 export class SpotifyApiError extends Error {
   status: number | undefined
-  constructor(message: string, status?: number) {
+  code: SpotifyErrorCode | undefined
+  constructor(message: string, status?: number, code?: SpotifyErrorCode) {
     super(message)
     this.name = 'SpotifyApiError'
     this.status = status
+    this.code = code
   }
+}
+
+export const SPOTIFY_RECONNECT_MESSAGE = 'Spotify needs you to sign in again'
+
+/**
+ * Where the owner started a Spotify sign-in from, so the callback can bring
+ * him back there. Keyed by the OAuth `state` sent to Spotify, which also
+ * proves the callback answers a sign-in this server began. Held in memory:
+ * a restart mid-sign-in only means pressing Reconnect again.
+ */
+const SIGN_IN_TTL_MS = 15 * 60 * 1000
+const pendingSignIns = new Map<string, { returnTo: string; at: number }>()
+
+/** A same-site path to come back to, or null for anything else. */
+export function safeReturnPath(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 512) return null
+  if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return null
+  if (value.startsWith('/api/')) return null
+  return value
+}
+
+export function rememberSignIn(returnTo: string): string {
+  const now = Date.now()
+  for (const [key, entry] of pendingSignIns) {
+    if (now - entry.at > SIGN_IN_TTL_MS) pendingSignIns.delete(key)
+  }
+  const state = randomBytes(16).toString('hex')
+  pendingSignIns.set(state, { returnTo, at: now })
+  return state
+}
+
+/** The path a sign-in started from; each state is good for one callback. */
+export function takeSignIn(state: unknown): string | null {
+  if (typeof state !== 'string') return null
+  const entry = pendingSignIns.get(state)
+  pendingSignIns.delete(state)
+  if (!entry || Date.now() - entry.at > SIGN_IN_TTL_MS) return null
+  return entry.returnTo
 }
 
 export interface SpotifyTokenRow {
@@ -214,7 +262,7 @@ class SpotifyClient {
     })
   }
 
-  getAuthUrl(): string {
+  getAuthUrl(state: string): string {
     const { clientId, redirectUri } = readCreds()
     if (!clientId) {
       throw new SpotifyApiError('Spotify client ID not configured — set it in Settings', 503)
@@ -224,6 +272,7 @@ class SpotifyClient {
       response_type: 'code',
       redirect_uri: redirectUri,
       scope: SPOTIFY_SCOPES,
+      state,
     })
     return `https://accounts.spotify.com/authorize?${params.toString()}`
   }
@@ -291,7 +340,7 @@ class SpotifyClient {
       throw new SpotifyApiError('Spotify credentials not configured — set them in Settings', 503)
     }
     const credentials = Buffer.from(`${clientId}:${clientSecret}`).toString('base64')
-    let refreshed: { access_token: string; expires_in: number; scope?: string }
+    let refreshed: { access_token: string; expires_in: number; scope?: string; refresh_token?: string }
     try {
       const response = await axios.post<typeof refreshed>(
         'https://accounts.spotify.com/api/token',
@@ -310,16 +359,27 @@ class SpotifyClient {
       refreshed = response.data
     } catch (err) {
       const status = err instanceof AxiosError ? err.response?.status : undefined
+      const body = err instanceof AxiosError ? err.response?.data as { error?: unknown; error_description?: unknown } | undefined : undefined
+      const reason = typeof body?.error === 'string' ? body.error : undefined
+      const detail = typeof body?.error_description === 'string' ? ` (${body.error_description})` : ''
+      console.warn(`[spotify] token refresh failed: ${status ?? 'no answer'} ${reason ?? (err instanceof Error ? err.message : '')}${detail}`)
+      if (reason === 'invalid_grant') {
+        // Spotify has revoked or replaced the saved sign-in: only signing in again mends it.
+        throw new SpotifyApiError(SPOTIFY_RECONNECT_MESSAGE, 409, 'reconnect')
+      }
       throw new SpotifyApiError('Failed to refresh Spotify access token', status)
     }
 
     const newExpiresAt = Math.floor(Date.now() / 1000) + refreshed.expires_in
 
+    // Spotify may hand back a replacement refresh token; the old one can stop
+    // working once it has, so keep whichever is newest.
     db.prepare(`
       UPDATE spotify_tokens
-      SET access_token = ?, expires_at = ?, scope = COALESCE(?, scope), updated_at = datetime('now')
+      SET access_token = ?, expires_at = ?, scope = COALESCE(?, scope),
+          refresh_token = COALESCE(?, refresh_token), updated_at = datetime('now')
       WHERE id = 1
-    `).run(refreshed.access_token, newExpiresAt, refreshed.scope ?? null)
+    `).run(refreshed.access_token, newExpiresAt, refreshed.scope ?? null, refreshed.refresh_token || null)
 
     return refreshed.access_token
   }
@@ -642,7 +702,11 @@ class SpotifyClient {
     return !!row?.refresh_token
   }
 
-  async getStatus(): Promise<{ connected: boolean; configured: boolean; display_name?: string }> {
+  /**
+   * connected: a sign-in is saved. needs_reconnect: Spotify refused it, so
+   * every Spotify screen asks the owner to sign in again.
+   */
+  async getStatus(): Promise<{ connected: boolean; configured: boolean; display_name?: string; needs_reconnect?: boolean }> {
     if (!this.isConfigured()) {
       return { connected: false, configured: false }
     }
@@ -660,7 +724,10 @@ class SpotifyClient {
         configured: true,
         display_name: response.data.display_name ?? response.data.id,
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof SpotifyApiError && err.code === 'reconnect') {
+        return { connected: true, configured: true, needs_reconnect: true }
+      }
       return { connected: true, configured: true }
     }
   }

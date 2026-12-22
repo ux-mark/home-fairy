@@ -8,6 +8,7 @@ import { useDashboardSocket } from '@/hooks/useSocket'
 import { useScrollRestoration } from '@/hooks/useScrollRestoration'
 import { useTrackSonosBrowsePath, getSonosBrowseEntryPath } from '@/hooks/useSonosBrowseMemory'
 import { useNavStack } from '@/hooks/useNavStack'
+import { useSpotifySignInOutcome } from '@/hooks/useSpotifySignInOutcome'
 import { NavStackContext } from '@/contexts/NavStackContext'
 import ToastContainer from '@/components/ui/Toast'
 import NotificationBell from '@/components/notifications/NotificationBell'
@@ -50,6 +51,7 @@ export default function AppLayout() {
   useDashboardSocket()
   useScrollRestoration()
   useTrackSonosBrowsePath()
+  useSpotifySignInOutcome()
   const navStack = useNavStack()
 
   // Skip /sonos/playing when the user presses Back from a /sonos/browse*

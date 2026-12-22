@@ -727,15 +727,17 @@ async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
     if (!res.ok) {
       let message = `API error: ${res.status}`
       let fields: Record<string, string> | undefined
+      let code: string | undefined
       try {
         const body = await res.json()
         if (body?.error) message = body.error
         if (body?.fields && typeof body.fields === 'object') fields = body.fields
+        if (typeof body?.code === 'string') code = body.code
       } catch {
         const text = await res.text().catch(() => '')
         if (text && !text.startsWith('<!')) message = text
       }
-      throw Object.assign(new Error(message), fields ? { fields } : {})
+      throw Object.assign(new Error(message), fields ? { fields } : {}, code ? { code } : {})
     }
     if (res.status === 204 || res.headers.get('content-length') === '0') {
       return undefined as T
@@ -744,6 +746,20 @@ async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   } finally {
     clearTimeout(timeoutId)
   }
+}
+
+/** Spotify refused the saved sign-in: only signing in again mends it. */
+export function isSpotifyReconnectError(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'reconnect'
+}
+
+/**
+ * Where a Connect or Reconnect Spotify button goes: Spotify's sign-in, then
+ * back to `returnTo` (the current page by default) with ?spotify=<outcome>.
+ */
+export function spotifySignInHref(returnTo?: string): string {
+  const here = returnTo ?? `${window.location.pathname}${window.location.search}`
+  return `/api/spotify/auth?return=${encodeURIComponent(here)}`
 }
 
 /** Per-field messages a route sent with its error (`{ fields: { label: '…' } }`), for showing under each field. */
@@ -1046,6 +1062,8 @@ export interface SpotifyStatus {
   configured: boolean
   display_name?: string
   needs_reauth?: boolean
+  /** Spotify refused the saved sign-in; the owner must sign in again. */
+  needs_reconnect?: boolean
 }
 
 export interface Fairylist {

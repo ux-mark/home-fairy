@@ -474,6 +474,11 @@ Configure the OpenWeather API key from the UI. Test connection uses your saved l
 
 Configure Spotify Client ID and Client Secret from the UI. The Redirect URI is derived from your public base URL (also set here) and shown read-only with a Copy button — paste it into the Spotify developer console under "Redirect URIs". Test connection runs a client-credentials grant. Migrated from `.env`.
 
+### Spotify reconnect
+**Status**: available
+
+When Spotify refuses Home Fairy's saved sign-in, every Spotify screen (Browse tabs, detail pages, search results) and Settings says "Spotify needs you to sign in again" with one Reconnect Spotify button, never a Retry that cannot help. Reconnecting replaces the old sign-in, so there is no Disconnect step. Every Connect and Reconnect button goes through Spotify's sign-in and back to the page it was pressed on, where a message says it worked, was cancelled, or did not finish. A replacement refresh token from Spotify is kept, and the reason for a refused renewal is logged.
+
 ### Music (Sonos)
 **Status**: available
 

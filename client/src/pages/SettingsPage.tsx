@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { ModesList } from '@/components/modes/ModesList'
 import ModeDetail from '@/components/modes/ModeDetail'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Settings,
   X,
@@ -11,6 +11,7 @@ import {
   FileText,
   CheckCircle,
   AlertCircle,
+  AlertTriangle,
   Sun,
   Moon,
   Monitor,
@@ -42,7 +43,7 @@ import { SubwaySection } from '@/components/settings/SubwaySection'
 import { IndicatorSection } from '@/components/settings/IndicatorSection'
 import { WeatherIndicatorSection } from '@/components/settings/WeatherIndicatorSection'
 import { DataManagementSection } from '@/components/settings/DataManagementSection'
-import { MusicSection } from '@/components/settings/MusicSection'
+import { MusicSection, SpotifyConnectionSection } from '@/components/settings/MusicSection'
 import { LocationLocaleSection } from '@/components/settings/LocationLocaleSection'
 import { HubitatSection } from '@/components/settings/HubitatSection'
 import { LifxSection } from '@/components/settings/LifxSection'
@@ -433,6 +434,7 @@ function CategoryAccordion({
   icon: Icon,
   isOpen,
   onToggle,
+  notice,
   children,
 }: {
   categoryId: CategoryId
@@ -440,6 +442,8 @@ function CategoryAccordion({
   icon?: React.ComponentType<React.SVGProps<SVGSVGElement>>
   isOpen: boolean
   onToggle: () => void
+  /** Something in here needs the owner; shown under the label even when closed. */
+  notice?: string
   children: React.ReactNode
 }) {
   const headingId = `category-heading-${categoryId}`
@@ -466,7 +470,15 @@ function CategoryAccordion({
       >
         <span className="flex items-center gap-2">
           {Icon && <Icon className="h-5 w-5 text-fairy-400" aria-hidden="true" />}
-          <span className="text-heading text-base font-semibold">{label}</span>
+          <span className="flex flex-col">
+            <span className="text-heading text-base font-semibold">{label}</span>
+            {notice && (
+              <span className="flex items-center gap-1 text-xs text-amber-400">
+                <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                {notice}
+              </span>
+            )}
+          </span>
         </span>
         <ChevronDown
           className={cn(
@@ -892,11 +904,30 @@ function AccountSection() {
 
 // ── Settings page ───────────────────────────────────────────────────────────
 
+const CATEGORY_IDS: CategoryId[] = ['account', 'preferences', 'music', 'modes-and-schedule', 'public-transport', 'weather', 'system']
+
 export default function SettingsPage() {
-  const [openCategory, setOpenCategory] = useState<CategoryId | null>('preferences')
+  // ?section=music opens that group: where a Spotify sign-in started from
+  // Settings comes back to.
+  const [searchParams] = useSearchParams()
+  const requested = searchParams.get('section') as CategoryId | null
+  const [openCategory, setOpenCategory] = useState<CategoryId | null>(
+    requested && CATEGORY_IDS.includes(requested) ? requested : 'preferences',
+  )
+  const [toggled, setToggled] = useState(false)
+
+  // When Spotify has signed Home Fairy out, Music says so and opens itself.
+  const { data: spotifyStatus } = useQuery({
+    queryKey: ['spotify', 'status'],
+    queryFn: api.spotify.getStatus,
+    retry: false,
+  })
+  const spotifyNeedsReconnect = !!spotifyStatus?.connected && !!spotifyStatus.needs_reconnect
+  const shownCategory = spotifyNeedsReconnect && !toggled && !requested ? 'music' : openCategory
 
   const handleToggle = (id: CategoryId) => {
-    setOpenCategory(prev => (prev === id ? null : id))
+    setToggled(true)
+    setOpenCategory(shownCategory === id ? null : id)
   }
 
   return (
@@ -911,7 +942,7 @@ export default function SettingsPage() {
           categoryId="account"
           label="Account"
           icon={Users}
-          isOpen={openCategory === 'account'}
+          isOpen={shownCategory === 'account'}
           onToggle={() => handleToggle('account')}
         >
           <AccountSection />
@@ -921,7 +952,7 @@ export default function SettingsPage() {
           categoryId="preferences"
           label="Preferences"
           icon={SlidersHorizontal}
-          isOpen={openCategory === 'preferences'}
+          isOpen={shownCategory === 'preferences'}
           onToggle={() => handleToggle('preferences')}
         >
           <LocationLocaleSection />
@@ -933,9 +964,11 @@ export default function SettingsPage() {
           categoryId="music"
           label="Music"
           icon={Headphones}
-          isOpen={openCategory === 'music'}
+          isOpen={shownCategory === 'music'}
           onToggle={() => handleToggle('music')}
+          notice={spotifyNeedsReconnect ? 'Spotify needs you to sign in again' : undefined}
         >
+          <SpotifyConnectionSection />
           <SpotifySection />
           <MusicSection />
         </CategoryAccordion>
@@ -944,7 +977,7 @@ export default function SettingsPage() {
           categoryId="modes-and-schedule"
           label="Modes and schedule"
           icon={CalendarClock}
-          isOpen={openCategory === 'modes-and-schedule'}
+          isOpen={shownCategory === 'modes-and-schedule'}
           onToggle={() => handleToggle('modes-and-schedule')}
         >
           <ModesSection />
@@ -958,7 +991,7 @@ export default function SettingsPage() {
           categoryId="public-transport"
           label="Public transport"
           icon={TrainFront}
-          isOpen={openCategory === 'public-transport'}
+          isOpen={shownCategory === 'public-transport'}
           onToggle={() => handleToggle('public-transport')}
         >
           <SubwaySection />
@@ -969,7 +1002,7 @@ export default function SettingsPage() {
           categoryId="weather"
           label="Weather"
           icon={CloudSun}
-          isOpen={openCategory === 'weather'}
+          isOpen={shownCategory === 'weather'}
           onToggle={() => handleToggle('weather')}
         >
           <WeatherSection />
@@ -980,7 +1013,7 @@ export default function SettingsPage() {
           categoryId="system"
           label="System"
           icon={HardDrive}
-          isOpen={openCategory === 'system'}
+          isOpen={shownCategory === 'system'}
           onToggle={() => handleToggle('system')}
         >
           <HubitatSection />

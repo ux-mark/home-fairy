@@ -62,6 +62,12 @@ function SpotifyStatusSubtitle() {
       Unavailable
     </span>
   )
+  if (data?.connected && data.needs_reconnect) return (
+    <span className="flex items-center gap-1 text-xs text-amber-400">
+      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+      Sign in again
+    </span>
+  )
   if (data?.connected) return (
     <span className="flex items-center gap-1 text-xs text-emerald-400">
       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
