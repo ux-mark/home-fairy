@@ -12,6 +12,9 @@ export const SPOTIFY_OUTCOME_MESSAGES = {
 
 type Outcome = keyof typeof SPOTIFY_OUTCOME_MESSAGES
 
+/** The arrival already spoken for: effects may run twice for one arrival. */
+let announcedKey: string | null = null
+
 function isOutcome(value: string | null): value is Outcome {
   return value !== null && Object.hasOwn(SPOTIFY_OUTCOME_MESSAGES, value)
 }
@@ -32,6 +35,8 @@ export function useSpotifySignInOutcome(): void {
     const params = new URLSearchParams(location.search)
     const outcome = params.get('spotify')
     if (!isOutcome(outcome)) return
+    if (announcedKey === location.key) return
+    announcedKey = location.key
     toast(SPOTIFY_OUTCOME_MESSAGES[outcome])
     if (outcome === 'connected') {
       void queryClient.invalidateQueries({
@@ -41,5 +46,5 @@ export function useSpotifySignInOutcome(): void {
     params.delete('spotify')
     const search = params.toString()
     navigate({ pathname: location.pathname, search: search ? `?${search}` : '', hash: location.hash }, { replace: true })
-  }, [location.search]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
 }

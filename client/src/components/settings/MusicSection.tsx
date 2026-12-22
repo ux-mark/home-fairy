@@ -90,7 +90,8 @@ function ToggleSwitch({
 
 // ── Spotify connection ───────────────────────────────────────────────────────
 
-function SpotifyConnectionSection() {
+/** Which Spotify account is signed in, with Reconnect and Disconnect. Settings shows it first in Music. */
+export function SpotifyConnectionSection() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
 
@@ -110,7 +111,7 @@ function SpotifyConnectionSection() {
   })
 
   return (
-    <Section title="Spotify">
+    <Section title="Spotify account">
       {isLoading ? (
         <div className="flex items-center gap-2 text-sm text-caption">
           <span className="inline-block h-2 w-2 rounded-full bg-[var(--bg-tertiary)]" aria-hidden="true" />
@@ -124,7 +125,7 @@ function SpotifyConnectionSection() {
           </div>
           <div className="flex flex-wrap gap-2">
             <a
-              href={spotifySignInHref()}
+              href={spotifySignInHref('/settings?section=music')}
               className="inline-flex items-center rounded-lg px-4 py-2 min-h-[44px] bg-fairy-500 text-white text-sm font-medium hover:bg-fairy-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
             >
               Reconnect Spotify
@@ -147,7 +148,7 @@ function SpotifyConnectionSection() {
           )}
           <div className="flex flex-wrap gap-2">
             <a
-              href={spotifySignInHref()}
+              href={spotifySignInHref('/settings?section=music')}
               className={
                 status.needs_reauth
                   ? 'inline-flex items-center rounded-lg px-4 py-2 min-h-[44px] bg-fairy-500 text-white text-sm font-medium hover:bg-fairy-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500'
@@ -171,7 +172,7 @@ function SpotifyConnectionSection() {
             Connect your Spotify account to browse playlists and control playback.
           </p>
           <a
-            href={spotifySignInHref()}
+            href={spotifySignInHref('/settings?section=music')}
             className="inline-flex items-center rounded-lg px-4 py-2 min-h-[44px] bg-fairy-500 text-white text-sm font-medium hover:bg-fairy-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
           >
             Connect Spotify
@@ -289,8 +290,6 @@ export function MusicSection() {
         <SonosConnectionStatus />
       </Section>
 
-      {/* Spotify connection */}
-      <SpotifyConnectionSection />
 
       {/* Follow-me toggle */}
       <Section title="Follow-me music">
