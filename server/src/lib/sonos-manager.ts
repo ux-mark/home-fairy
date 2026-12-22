@@ -243,6 +243,8 @@ export class SonosManager {
   async refreshZonesNow(): Promise<SonosZone[]> {
     await speakerRegistry.refresh()
     try {
+      // Nothing found: reading zones would only run the same discovery again.
+      if (speakerRegistry.list().length === 0) throw new Error('No Sonos speaker found')
       this.applyZones(await sonosClient.getZones())
       this.consecutiveFailures = 0
     } catch {

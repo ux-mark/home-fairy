@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import express from 'express'
 import http from 'node:http'
-import { AddressInfo } from 'node:net'
+import net, { AddressInfo } from 'node:net'
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sonos-reach-test-'))
 process.env.FAIRY_DB_PATH = path.join(tmpDir, 'test.sqlite')
@@ -22,6 +22,7 @@ const { sonosClient } = await import('../lib/sonos-client.js')
 const { speakerRegistry } = await import('../lib/speaker-registry.js')
 const { sonosManager, SonosManager, ZONES_FORGOTTEN_AFTER_FAILURES } = await import('../lib/sonos-manager.js')
 const { unreachableSpeakers } = await import('../lib/sonos-reach.js')
+const { portAnswers } = await import('../lib/speaker-registry.js')
 const { default: sonosRouter } = await import('../routes/sonos.js')
 type SonosZone = Awaited<ReturnType<typeof sonosClient.getZones>>[number]
 
@@ -44,6 +45,8 @@ sonosClient.getZones = async () => {
   return network
 }
 speakerRegistry.refresh = async () => { registryRefreshes++ }
+// Discovery finds a speaker whenever the network has one.
+speakerRegistry.list = () => network === null ? [] : [{ uuid: 'RINCON_Kitchen', ip: '127.0.0.1', room: 'Kitchen', model: 'Sonos', lastSeen: 0 }]
 
 // Drive the private poll outcome the way the poll loop does.
 type Internals = { applyZones(z: SonosZone[]): void; zonesUnreachable(): void; consecutiveFailures: number }
@@ -75,6 +78,20 @@ describe('unreachableSpeakers', () => {
 
   test('with no zones at all, every set-up speaker is unreachable', () => {
     assert.deepEqual(unreachableSpeakers(['Kitchen', 'Loo'], []), ['Kitchen', 'Loo'])
+  })
+})
+
+describe('portAnswers (the subnet sweep\'s quick knock)', () => {
+  test('true where something listens, false where nothing does, within the time', async () => {
+    const listener = net.createServer().listen(0, '127.0.0.1')
+    await new Promise(r => listener.once('listening', r))
+    const open = (listener.address() as AddressInfo).port
+    assert.equal(await portAnswers('127.0.0.1', open, 700), true)
+    listener.close()
+    await new Promise(r => listener.once('close', r))
+    const started = Date.now()
+    assert.equal(await portAnswers('127.0.0.1', open, 700), false)
+    assert.ok(Date.now() - started < 1000)
   })
 })
 
