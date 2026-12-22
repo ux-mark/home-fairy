@@ -834,7 +834,7 @@ class SonosClient {
 
   /**
    * Resolve a speaker room name to its IP and UUID via the SpeakerRegistry,
-   * which queries each speaker's xml/device_description.xml directly. The
+   * which reads the household's topology from the speakers themselves. The
    * registry is the authoritative source — we no longer parse IPs from
    * absoluteAlbumArtUri because those can be stale (DHCP rotation) or wrong
    * (group coordinator pollution).
