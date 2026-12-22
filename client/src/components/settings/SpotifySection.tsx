@@ -147,7 +147,7 @@ export function SpotifySection() {
   const publicBaseUrlSet = redirect?.publicBaseUrl != null && redirect.publicBaseUrl !== ''
 
   return (
-    <Section title="Spotify">
+    <Section title="Spotify developer app">
       <p className="text-caption text-xs mb-4">
         Spotify Developer credentials and the public-facing address Spotify's
         OAuth callback will hit.
