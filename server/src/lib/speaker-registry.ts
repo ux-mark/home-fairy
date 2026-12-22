@@ -1,28 +1,20 @@
 /**
  * SpeakerRegistry — authoritative source for Sonos speaker (room → IP) lookups.
  *
- * The registry holds a Map<UUID, SpeakerInfo> populated by directly querying each
- * Sonos speaker's `xml/device_description.xml` (port 1400). The IP returned by
- * each speaker is by definition the IP that speaker is bound to right now, so
- * this survives DHCP lease changes.
+ * The registry holds a Map<UUID, SpeakerInfo>. Any one speaker answers
+ * ZoneGroupTopology with the whole household: every member's room, UUID and
+ * current address, so the topology is the speaker list, and it survives DHCP
+ * lease changes. Grouping (which speakers play together, and which one leads)
+ * comes from the same answer (`topology()`).
  *
- * Grouping (which speakers play together, and which one leads) comes from the
- * speakers themselves: any one of them answers ZoneGroupTopology with the
- * whole household, every member's address included (`topology()`).
- *
- * Discovery strategies (tried in order):
- *   0. SONOS_SPEAKER_HOSTS — addresses always probed first (comma-separated),
- *      for networks where multicast is blocked, and for a stand-in speaker in
- *      development.
- *   1. SSDP M-SEARCH on 239.255.255.250:1900 — single multicast packet, parse
- *      LOCATION headers, fetch device_description.xml from each responder.
- *      This is what the Sonos mobile app uses.
- *   2. The previous snapshot's addresses, when nothing above answered.
- *   3. Subnet scan — only when nothing at all was found: enumerate the host's
- *      primary /24 and probe :1400 in parallel. Slower but works on isolated
- *      bridges.
- *   Whatever answered, the household's topology then fills in every speaker
- *   SSDP missed (UDP loss is common).
+ * Addresses asked for the topology, together:
+ *   - SONOS_SPEAKER_HOSTS — always asked (comma-separated), for networks
+ *     where multicast is blocked, and for a stand-in speaker in development;
+ *   - whoever answers an SSDP M-SEARCH on 239.255.255.250:1900;
+ *   - the previous snapshot's addresses.
+ * Only when none of them gives a topology does a speaker's own
+ * `xml/device_description.xml` count, and only when no known address answers
+ * at all is the host's /24 scanned on :1400.
  *
  * Refresh policy:
  *   - On startup (non-blocking, retried with backoff)
@@ -58,7 +50,7 @@ const SSDP_RETRANSMIT_INTERVAL_MS = 1_000
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000   // 5 minutes
 const STARTUP_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000]
-const DEVICE_DESCRIPTION_TIMEOUT_MS = 1_500
+const DEVICE_DESCRIPTION_TIMEOUT_MS = 3_000
 const SUBNET_SCAN_CONCURRENCY = 32
 // Zones and every state read ask for topology; one read serves a burst.
 const TOPOLOGY_CACHE_MS = 2_000
@@ -233,7 +225,32 @@ async function subnetScan(): Promise<SpeakerInfo[]> {
   return found
 }
 
-class SpeakerRegistry {
+/**
+ * Every speaker the topology names. Satellites and the second of a stereo
+ * pair share their room's name, so they go in first and the visible
+ * member, the one that plays the room, is what the room name finds. A
+ * model read from a device description is kept.
+ */
+export function speakersFromTopology(groups: ZoneGroup[], described: SpeakerInfo[] = []): SpeakerInfo[] {
+  const models = new Map(described.map(s => [s.uuid, s.model]))
+  const members = new Map<string, ZoneMember>()
+  for (const g of groups) {
+    for (const m of [g.coordinator, ...g.members]) members.set(m.uuid, m)
+  }
+  return [...members.values()]
+    .sort((a, b) => Number(!a.Invisible) - Number(!b.Invisible))
+    .map(m => ({ ...infoFromMember(m), model: models.get(m.uuid) ?? 'Sonos' }))
+}
+
+/** How discovery reaches the network; tests put stand-ins here. */
+export const discovery = {
+  ssdp: ssdpDiscover,
+  describe: fetchSpeakerInfo,
+  topology: readTopology,
+  subnet: subnetScan,
+}
+
+export class SpeakerRegistry {
   private byUuid = new Map<string, SpeakerInfo>()
   private byRoom = new Map<string, string>()  // normalized room name → uuid
   private refreshTimer: NodeJS.Timeout | null = null
@@ -242,6 +259,8 @@ class SpeakerRegistry {
   private startupRetryIndex = 0
   private startupRetryTimer: NodeJS.Timeout | null = null
   private topologyCache: { at: number; groups: ZoneGroup[] } | null = null
+  private discoveryFailing = false
+  private lastDiscovery = { candidates: 0, ssdpAnswered: 0, topology: false }
 
   /** All known speakers, sorted by room name. Useful for diagnostics. */
   list(): SpeakerInfo[] {
@@ -390,10 +409,20 @@ class SpeakerRegistry {
   private async runRefresh(): Promise<void> {
     const discovered = await this.discover()
     if (discovered.length === 0) {
-      // Don't wipe a previously good map on a transient discovery failure
-      console.warn('[SpeakerRegistry] discovery returned 0 speakers; keeping previous snapshot')
+      // Don't wipe a previously good map on a transient discovery failure,
+      // and say so once, not every five minutes.
+      if (!this.discoveryFailing) {
+        const d = this.lastDiscovery
+        console.warn(
+          `[SpeakerRegistry] no speakers found (asked ${d.candidates} address(es), ${d.ssdpAnswered} answered SSDP, ` +
+          `topology ${d.topology ? 'read' : 'unread'}); keeping the previous ${this.byUuid.size}`,
+        )
+      }
+      this.discoveryFailing = true
       return
     }
+    if (this.discoveryFailing) console.log(`[SpeakerRegistry] found ${discovered.length} speaker(s) again`)
+    this.discoveryFailing = false
 
     const nextByUuid = new Map<string, SpeakerInfo>()
     const nextByRoom = new Map<string, string>()
@@ -422,62 +451,43 @@ class SpeakerRegistry {
   }
 
   private async discover(): Promise<SpeakerInfo[]> {
-    const speakers: SpeakerInfo[] = []
-    const found = new Set<string>()
-    const add = (list: Array<SpeakerInfo | null>): void => {
-      for (const s of list) {
-        if (s && !found.has(s.uuid)) { speakers.push(s); found.add(s.uuid) }
-      }
-    }
-
-    // 0. Addresses the owner named (SONOS_SPEAKER_HOSTS)
-    const fixed = staticHosts()
-    if (fixed.length > 0) add(await Promise.all(fixed.map(fetchSpeakerInfo)))
-
-    // 1. SSDP M-SEARCH (fast path)
+    // Addresses worth asking, in order: the ones the owner named
+    // (SONOS_SPEAKER_HOSTS), whoever answers SSDP, and the last snapshot's.
+    const candidates = new Set<string>(staticHosts())
+    let ssdpAnswered = 0
     try {
-      const locations = await ssdpDiscover()
-      const ips = new Set<string>()
-      for (const loc of locations) {
+      for (const loc of await discovery.ssdp()) {
         const m = loc.match(/^https?:\/\/([\d.]+):/i)
-        if (m) ips.add(m[1])
+        if (m) { candidates.add(m[1]); ssdpAnswered++ }
       }
-      add(await Promise.all(Array.from(ips).map(fetchSpeakerInfo)))
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.warn('[SpeakerRegistry] SSDP discovery failed:', msg)
     }
+    for (const s of this.list()) candidates.add(s.ip)
 
-    // 2. The previous snapshot's addresses, so flaky multicast does not cost
-    //    a 254-address scan every five minutes.
-    if (speakers.length === 0 && this.byUuid.size > 0) {
-      add(await Promise.all(this.list().map(s => fetchSpeakerInfo(s.ip))))
-    }
-
-    // 3. Last resort — full subnet scan. Used on first boot where multicast
-    //    is blocked entirely.
-    if (speakers.length === 0) {
-      console.log('[SpeakerRegistry] SSDP yielded no speakers; falling back to full subnet scan')
-      try {
-        add(await subnetScan())
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        console.warn('[SpeakerRegistry] subnet scan failed:', msg)
+    // Any speaker that answers knows the whole household, with each room,
+    // UUID and address, so its topology is the list. A speaker's own
+    // device description is only needed when no topology answers.
+    let groups = candidates.size > 0 ? await discovery.topology([...candidates]) : null
+    let described: SpeakerInfo[] = []
+    if (!groups) {
+      described = (await Promise.all([...candidates].map(discovery.describe))).filter((x): x is SpeakerInfo => x !== null)
+      if (described.length === 0) {
+        console.log('[SpeakerRegistry] no known speaker answered; scanning the subnet')
+        try {
+          described = await discovery.subnet()
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          console.warn('[SpeakerRegistry] subnet scan failed:', msg)
+        }
       }
+      if (described.length > 0) groups = await discovery.topology(described.map(s => s.ip))
     }
-    if (speakers.length === 0) return speakers
 
-    // Any speaker that answered knows the whole household: add every member
-    // SSDP missed, at the address the topology gives.
-    const groups = await readTopology(speakers.map(s => s.ip))
-    if (groups) {
-      const missed = groups.flatMap(g => g.members).filter(m => !found.has(m.uuid))
-      if (missed.length > 0 && process.env.DEBUG_SPEAKER_REGISTRY) {
-        console.log(`[SpeakerRegistry] topology added ${missed.map(m => m.name).join(', ')}`)
-      }
-      add(missed.map(infoFromMember))
-    }
-    return speakers
+    this.lastDiscovery = { candidates: candidates.size, ssdpAnswered, topology: !!groups }
+    if (!groups) return described
+    return speakersFromTopology(groups, described)
   }
 
   /** For diagnostics endpoints. */
