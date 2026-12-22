@@ -6,6 +6,8 @@ import { api } from '@/lib/api'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { SpeakerCard } from './SpeakerCard'
 import { updateSpeakerActivity, sortSpeakersByActivity } from '@/lib/sortSpeakersByActivity'
+import { useSpeakerStatus } from '@/hooks/useSpeakerStatus'
+import { NoSpeakersReachable, SomeSpeakersUnreachable } from './SpeakersUnreachable'
 
 /**
  * Multi-speaker Now Playing tab.
@@ -41,10 +43,24 @@ export function NowPlayingTab({ focusSpeaker }: { focusSpeaker?: string }) {
     retry: 1,
   })
 
+  const speakerStatus = useSpeakerStatus()
+  const reach = speakerStatus.data
+  const reachNotice = !reach || reach.configuredSpeakers === 0 || reach.unreachable.length === 0
+    ? null
+    : reach.totalSpeakers === 0
+      ? <NoSpeakersReachable status={speakerStatus} />
+      : <SomeSpeakersUnreachable status={speakerStatus} className="card rounded-xl border px-4 py-2" />
+
   // Update activity timestamps whenever now-playing refreshes
   useEffect(() => {
     if (nowPlaying && nowPlaying.length > 0) updateSpeakerActivity(nowPlaying)
   }, [nowPlaying])
+
+  // Nothing answers: say so at once, rather than waiting on every speaker
+  // to time out one by one (each card would only say the same).
+  if (reach && reach.configuredSpeakers > 0 && reach.totalSpeakers === 0) {
+    return <NoSpeakersReachable status={speakerStatus} />
+  }
 
   // Loading state — show 2 skeleton cards
   if (isLoading) {
@@ -130,6 +146,7 @@ export function NowPlayingTab({ focusSpeaker }: { focusSpeaker?: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {reachNotice}
       {sorted.map(entry => {
         // Skip non-coordinator group members — absorbed into their coordinator card
         if (absorbedMembers.has(entry.speakerName)) return null

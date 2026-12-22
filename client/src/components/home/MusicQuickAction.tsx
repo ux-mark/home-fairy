@@ -8,6 +8,8 @@ import { useToast } from '@/hooks/useToast'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { HomeSpeakerPopover } from '@/components/sonos/HomeSpeakerPopover'
 import { HomeVolumePopover } from '@/components/sonos/HomeVolumePopover'
+import { NoSpeakersReachable, SomeSpeakersUnreachable } from '@/components/sonos/SpeakersUnreachable'
+import { useSpeakerStatus } from '@/hooks/useSpeakerStatus'
 
 export function MusicQuickAction() {
   const queryClient = useQueryClient()
@@ -18,12 +20,8 @@ export function MusicQuickAction() {
   const playButtonRef = useRef<HTMLButtonElement>(null)
   const volumeButtonRef = useRef<HTMLButtonElement>(null)
 
-  const { data: muteStatus, isLoading: muteLoading } = useQuery({
-    queryKey: ['sonos', 'mute-status'],
-    queryFn: api.sonos.getMuteStatus,
-    staleTime: 10_000,
-    retry: false,
-  })
+  const speakerStatus = useSpeakerStatus()
+  const { data: muteStatus, isLoading: muteLoading } = speakerStatus
 
   const { data: playStatus } = useQuery({
     queryKey: ['sonos', 'play-status'],
@@ -52,8 +50,18 @@ export function MusicQuickAction() {
     )
   }
 
-  // Don't render if no speakers are configured
-  if (!muteStatus || muteStatus.totalSpeakers === 0) return null
+  // No Sonos set up here at all: nothing to show.
+  if (muteStatus && muteStatus.configuredSpeakers === 0 && muteStatus.totalSpeakers === 0) return null
+
+  // Set up, but nothing answers (or Home Fairy couldn't say): say so here,
+  // never vanish.
+  if (!muteStatus || muteStatus.totalSpeakers === 0) {
+    return (
+      <section className="mb-6" aria-label="Music controls">
+        <NoSpeakersReachable status={speakerStatus} />
+      </section>
+    )
+  }
 
   const isMuted = muteStatus.allMuted
   const isPlaying = playStatus?.anyPlaying ?? false
@@ -167,6 +175,7 @@ export function MusicQuickAction() {
           borderColor="border-fairy-500"
         />
       </div>
+      <SomeSpeakersUnreachable status={speakerStatus} className="mt-2" />
     </section>
   )
 }

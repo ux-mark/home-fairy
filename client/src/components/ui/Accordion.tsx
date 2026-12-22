@@ -73,6 +73,9 @@ export function Accordion({
         id={panelId}
         role="region"
         aria-labelledby={headingId}
+        // Folded content stays in the page for the animation, but out of
+        // reach of Tab and screen readers until it is opened.
+        inert={!open}
         className="grid transition-all duration-300"
         style={{ gridTemplateRows: open ? '1fr' : '0fr' }}
       >

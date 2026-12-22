@@ -860,6 +860,18 @@ export interface SonosLibraryStatus {
   artistCount: number
 }
 
+/** /sonos/mute-status: mute across what answers, and what doesn't. */
+export interface SpeakerStatus {
+  allMuted: boolean
+  mutedCount: number
+  /** Speakers answering now, in every zone. */
+  totalSpeakers: number
+  /** Speakers set up in Home Fairy; 0 means no Sonos here at all. */
+  configuredSpeakers: number
+  /** Set-up speakers that aren't answering, by name. */
+  unreachable: string[]
+}
+
 export interface SonosGenre {
   title: string
   artistCount: number
@@ -1899,7 +1911,10 @@ export const api = {
         body: JSON.stringify({ muted }),
       }),
     getMuteStatus: () =>
-      fetchApi<{ allMuted: boolean; mutedCount: number; totalSpeakers: number }>('/sonos/mute-status'),
+      fetchApi<SpeakerStatus>('/sonos/mute-status'),
+    /** Look for the speakers again now (Try again). */
+    refreshSpeakerStatus: () =>
+      fetchApi<SpeakerStatus>('/sonos/mute-status/refresh', { method: 'POST' }),
     getPlayStatus: () =>
       fetchApi<{ anyPlaying: boolean; allPlaying: boolean; playingCount: number; totalSpeakers: number }>('/sonos/play-status'),
     health: () => fetchApi<{ available: boolean }>('/sonos/health'),
