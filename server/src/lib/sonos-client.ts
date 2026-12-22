@@ -833,33 +833,6 @@ class SonosClient {
   }
 
   /**
-   * Seek to a specific track in the queue using UPnP SOAP directly.
-   * trackNumber is 1-based (Sonos queue position).
-   */
-  async seekToTrackSOAP(speakerIp: string, trackNumber: number): Promise<void> {
-    await axios.post(
-      `http://${speakerIp}:1400/MediaRenderer/AVTransport/Control`,
-      `<?xml version="1.0" encoding="utf-8"?>
-<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-  <s:Body>
-    <u:Seek xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
-      <InstanceID>0</InstanceID>
-      <Unit>TRACK_NR</Unit>
-      <Target>${trackNumber}</Target>
-    </u:Seek>
-  </s:Body>
-</s:Envelope>`,
-      {
-        headers: {
-          'Content-Type': 'text/xml; charset=utf-8',
-          'SOAPAction': '"urn:schemas-upnp-org:service:AVTransport:1#Seek"',
-        },
-        timeout: 10_000,
-      },
-    )
-  }
-
-  /**
    * Resolve a speaker room name to its IP and UUID via the SpeakerRegistry,
    * which queries each speaker's xml/device_description.xml directly. The
    * registry is the authoritative source — we no longer parse IPs from
@@ -1375,6 +1348,25 @@ class SonosClient {
         error,
       }
     }
+  }
+
+  /**
+   * Jump to a track in a room's queue (1-based). When the group is playing
+   * something other than its queue (radio, line-in, TV), a Seek on the queue
+   * is refused, so the group is switched to its queue first and started.
+   */
+  async playQueueTrack(speaker: string, trackNumber: number): Promise<void> {
+    await this.run(`playQueueTrack(${speaker}, ${trackNumber})`, async () => {
+      const { device, uuid } = await this.coordinatorOf(speaker)
+      const av = device.AVTransportService
+      const media = await av.GetMediaInfo({ InstanceID: 0 })
+      const onQueue = text(media.CurrentURI).startsWith('x-rincon-queue:')
+      if (!onQueue) {
+        await av.SetAVTransportURI({ InstanceID: 0, CurrentURI: `x-rincon-queue:${uuid}#0`, CurrentURIMetaData: '' })
+      }
+      await av.Seek({ InstanceID: 0, Unit: 'TRACK_NR', Target: String(trackNumber) })
+      if (!onQueue) await av.Play({ InstanceID: 0, Speed: '1' })
+    })
   }
 
   /**

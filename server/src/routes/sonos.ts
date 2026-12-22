@@ -1016,7 +1016,7 @@ router.post('/queue/:speaker/seek/:trackNumber', async (req: Request, res: Respo
       res.status(400).json({ error: 'trackNumber must be a positive integer' })
       return
     }
-    await withSpeakerByRoom(speaker, ({ ip }) => sonosClient.seekToTrackSOAP(ip, trackNumber))
+    await sonosClient.playQueueTrack(speaker, trackNumber)
     emit('sonos:playback-update', { speaker })
     res.json({ speaker, action: 'seek-to-track', trackNumber })
   } catch (err) {
