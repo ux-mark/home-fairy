@@ -3,7 +3,7 @@ import { getAll, getOne, run } from '../db/index.js'
 import { emit } from './socket.js'
 import { getLatestEpisodeUrl } from './podcast-resolver.js'
 import { log as logToDb } from './logger.js'
-import { withSpeakerByRoom } from './speaker-registry.js'
+import { speakerRegistry, withSpeakerByRoom } from './speaker-registry.js'
 import { getLocation } from './settings-store.js'
 import { nowIn, withinWindow } from './schedule-window.js'
 
@@ -115,7 +115,10 @@ function ruleScopeKey(rule: AutoPlayRow, currentMode: string | null, now: Date =
   return `day:${fmt.format(now)}`
 }
 
-class SonosManager {
+/** Polls in a row with no speaker answering before the zones are emptied. */
+export const ZONES_FORGOTTEN_AFTER_FAILURES = 2
+
+export class SonosManager {
   private zones: SonosZone[] = []
   private roomSpeakerMap: Map<string, string> = new Map()
   private activeFollowMeRooms: Set<string> = new Set()
@@ -190,39 +193,73 @@ class SonosManager {
       .join('||')
   }
 
+  /** Take a fresh zone list and tell the screens what changed. */
+  private applyZones(newZones: SonosZone[]): void {
+    const newFingerprint = this.getZonesFingerprint(newZones)
+    const changed = newFingerprint !== this.lastZonesFingerprint
+    this.lastZonesFingerprint = newFingerprint
+    this.zones = newZones
+    if (changed) {
+      emit('sonos:zones-update', this.injectPodcastArtIntoZones(newZones))
+    }
+    // Check for playback changes on every poll — a track advance or external
+    // play/pause changes the fingerprint without necessarily changing zone membership.
+    const playbackFingerprint = this.getPlaybackFingerprint(newZones)
+    if (playbackFingerprint !== this.lastPlaybackFingerprint) {
+      this.lastPlaybackFingerprint = playbackFingerprint
+      // Include the currently-playing speaker and track info so clients can
+      // update their queue highlight without waiting for a full now-playing fetch.
+      const playingZone = newZones.find(z => z.coordinator.state.playbackState === 'PLAYING')
+      const coordinator = playingZone?.coordinator
+      emit('sonos:playback-update', {
+        source: 'zone-poll',
+        speaker: coordinator?.roomName ?? null,
+        trackNo: coordinator?.state?.trackNo ?? null,
+        uri: coordinator?.state?.currentTrack?.uri ?? null,
+      })
+    }
+  }
+
+  /**
+   * A poll where no speaker answered. One miss keeps the last zones (UDP and
+   * Wi-Fi blips are common); from the second in a row the zones are emptied,
+   * so the screens say the speakers can't be reached instead of showing
+   * ones that went away.
+   */
+  private zonesUnreachable(): void {
+    this.consecutiveFailures++
+    if (this.consecutiveFailures === 1) {
+      log('Sonos API unreachable, will keep retrying')
+    }
+    if (this.consecutiveFailures >= ZONES_FORGOTTEN_AFTER_FAILURES && this.zones.length > 0) {
+      this.applyZones([])
+    }
+  }
+
+  /**
+   * Look for the speakers again now (discovery, then zones), for the screens'
+   * Try again. Gives the zones it ends with.
+   */
+  async refreshZonesNow(): Promise<SonosZone[]> {
+    await speakerRegistry.refresh()
+    try {
+      this.applyZones(await sonosClient.getZones())
+      this.consecutiveFailures = 0
+    } catch {
+      // Asked for by a person: say so straight away rather than after a second miss.
+      this.consecutiveFailures = Math.max(this.consecutiveFailures, ZONES_FORGOTTEN_AFTER_FAILURES - 1)
+      this.zonesUnreachable()
+    }
+    return this.zones
+  }
+
   private startZonePolling(): void {
     const poll = async () => {
       try {
-        const newZones = await sonosClient.getZones()
-        const newFingerprint = this.getZonesFingerprint(newZones)
-        const changed = newFingerprint !== this.lastZonesFingerprint
-        this.lastZonesFingerprint = newFingerprint
-        this.zones = newZones
+        this.applyZones(await sonosClient.getZones())
         this.consecutiveFailures = 0
-        if (changed) {
-          emit('sonos:zones-update', this.injectPodcastArtIntoZones(newZones))
-        }
-        // Check for playback changes on every poll — a track advance or external
-        // play/pause changes the fingerprint without necessarily changing zone membership.
-        const playbackFingerprint = this.getPlaybackFingerprint(newZones)
-        if (playbackFingerprint !== this.lastPlaybackFingerprint) {
-          this.lastPlaybackFingerprint = playbackFingerprint
-          // Include the currently-playing speaker and track info so clients can
-          // update their queue highlight without waiting for a full now-playing fetch.
-          const playingZone = newZones.find(z => z.coordinator.state.playbackState === 'PLAYING')
-          const coordinator = playingZone?.coordinator
-          emit('sonos:playback-update', {
-            source: 'zone-poll',
-            speaker: coordinator?.roomName ?? null,
-            trackNo: coordinator?.state?.trackNo ?? null,
-            uri: coordinator?.state?.currentTrack?.uri ?? null,
-          })
-        }
       } catch {
-        this.consecutiveFailures++
-        if (this.consecutiveFailures === 1) {
-          log('Sonos API unreachable, will keep retrying')
-        }
+        this.zonesUnreachable()
       }
 
       if (this.shuttingDown) return

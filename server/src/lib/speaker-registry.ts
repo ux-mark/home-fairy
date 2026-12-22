@@ -86,7 +86,7 @@ export interface ResolvedRoom {
   coordinator: SpeakerInfo
 }
 
-function normalizeRoomName(name: string): string {
+export function normalizeRoomName(name: string): string {
   // Sonos room names can contain typographic apostrophes (Butler's vs Butler\u2019s)
   // and varying whitespace. Normalize for lookup parity.
   return name
