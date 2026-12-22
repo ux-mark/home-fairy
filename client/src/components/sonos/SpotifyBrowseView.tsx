@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as Popover from '@radix-ui/react-popover'
 import {
-  AlertTriangle,
   ArrowDownAZ,
   ArrowDownZA,
   Check,
@@ -39,6 +38,7 @@ import type {
 import { PinSpotifyPlaylistDialog } from './PinSpotifyPlaylistDialog'
 import { useToast } from '@/hooks/useToast'
 import { useDebounce } from '@/hooks/useBrowseShared'
+import { ErrorState, ConnectSpotifyPrompt, ReconnectSpotifyPrompt } from './browse/BrowseShared'
 import { usePersistedState } from '@/hooks/usePersistedState'
 import { usePlaybackState } from '@/hooks/usePlaybackState'
 import { Skeleton } from '@/components/ui/Skeleton'
@@ -96,85 +96,6 @@ function TrackListSkeleton({ count = 5 }: { count?: number }) {
         </li>
       ))}
     </ul>
-  )
-}
-
-// ── Error state ───────────────────────────────────────────────────────────────
-
-function ErrorState({
-  title = 'Something went wrong',
-  message,
-  onRetry,
-}: {
-  title?: string
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-      <AlertTriangle className="h-8 w-8 text-amber-400" aria-hidden="true" />
-      <div>
-        <p className="text-sm font-medium text-heading">{title}</p>
-        <p className="mt-1 max-w-xs text-xs text-caption">{message}</p>
-      </div>
-      <button
-        type="button"
-        onClick={onRetry}
-        className={cn(
-          'flex items-center gap-2 rounded-lg bg-[var(--bg-secondary)] px-4 py-2 text-sm font-medium text-body',
-          'transition-colors hover:bg-[var(--bg-tertiary)]',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
-          'min-h-[44px]',
-        )}
-      >
-        <RefreshCw className="h-4 w-4" aria-hidden="true" />
-        Retry
-      </button>
-    </div>
-  )
-}
-
-// ── Connect Spotify prompt ────────────────────────────────────────────────────
-
-function ConnectSpotifyPrompt({ configured }: { configured: boolean }) {
-  if (!configured) {
-    return (
-      <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#1DB954]/10">
-          <Music2 className="h-8 w-8 text-[#1DB954]" aria-hidden="true" />
-        </div>
-        <div>
-          <p className="text-base font-semibold text-heading">Spotify not configured</p>
-          <p className="mt-1 max-w-xs text-sm text-caption">
-            Add your Spotify Developer credentials to the server .env file, then restart.
-          </p>
-        </div>
-      </div>
-    )
-  }
-  return (
-    <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
-      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#1DB954]/10">
-        <Music2 className="h-8 w-8 text-[#1DB954]" aria-hidden="true" />
-      </div>
-      <div>
-        <p className="text-base font-semibold text-heading">Connect Spotify</p>
-        <p className="mt-1 max-w-xs text-sm text-caption">
-          Link your Spotify account to browse playlists and control playback.
-        </p>
-      </div>
-      <a
-        href="/api/spotify/auth"
-        className={cn(
-          'flex items-center gap-2 rounded-xl bg-[#1DB954] px-6 py-3 text-sm font-semibold text-white',
-          'transition-opacity hover:opacity-90',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
-          'min-h-[44px]',
-        )}
-      >
-        Connect Spotify
-      </a>
-    </div>
   )
 }
 
@@ -765,6 +686,7 @@ function PlaylistList({
         title="Spotify unavailable"
         message={(error as Error).message ?? 'Could not load playlists. Check your internet connection and try again.'}
         onRetry={() => refetch()}
+        error={error}
       />
     )
   }
@@ -1111,6 +1033,7 @@ function AlbumList({ onSelect, speaker, pickMode = false, selectedUri }: { onSel
         title="Could not load albums"
         message={(error as Error).message ?? 'Failed to load your saved albums. Try again.'}
         onRetry={() => refetch()}
+        error={error}
       />
     )
   }
@@ -1412,6 +1335,7 @@ function ShowList({
         title="Could not load podcasts"
         message={(error as Error).message ?? 'Failed to load your saved podcasts. Try again.'}
         onRetry={() => refetch()}
+        error={error}
       />
     )
   }
@@ -1460,6 +1384,7 @@ function SongsList({ speaker }: { speaker: string | null }) {
         title="Could not load liked songs"
         message={(error as Error).message ?? 'Failed to load your liked songs. Try again.'}
         onRetry={() => refetch()}
+        error={error}
       />
     )
   }
@@ -1506,6 +1431,7 @@ function ArtistList({ onSelect }: { onSelect: (artist: SpotifyArtist) => void })
         title="Could not load artists"
         message={(error as Error).message ?? 'Failed to load your artists. Try again.'}
         onRetry={() => refetch()}
+        error={error}
       />
     )
   }
@@ -1793,6 +1719,7 @@ function SpotifySearchResults({
       <ErrorState
         message={(error as Error).message ?? 'Search failed'}
         onRetry={() => refetch()}
+        error={error}
       />
     )
   }
@@ -2083,6 +2010,7 @@ function PickArtistAlbums({
         <ErrorState
           message={(error as Error).message ?? 'Could not load albums'}
           onRetry={() => refetch()}
+        error={error}
         />
       )}
       {!isLoading && !isError && albums.length === 0 && (
@@ -2201,6 +2129,10 @@ export function SpotifyBrowseView({ searchQuery, targetSpeaker, onPickPlaylist, 
 
   if (!statusData?.connected) {
     return <ConnectSpotifyPrompt configured={statusData?.configured ?? false} />
+  }
+
+  if (statusData.needs_reconnect) {
+    return <ReconnectSpotifyPrompt />
   }
 
   if (isSearching) {

@@ -183,6 +183,7 @@ export function SpotifyShowDetail() {
         <ErrorState
           message={(error as Error).message ?? 'Failed to load episodes'}
           onRetry={() => refetch()}
+          error={error}
         />
       )}
 

@@ -1,6 +1,7 @@
 import { AlertTriangle, Music2, RefreshCw } from 'lucide-react'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { cn } from '@/lib/utils'
+import { isSpotifyReconnectError, spotifySignInHref } from '@/lib/api'
 
 // ── ListSkeleton ──────────────────────────────────────────────────────────────
 
@@ -44,11 +45,15 @@ export function ErrorState({
   title = 'Something went wrong',
   message,
   onRetry,
+  error,
 }: {
   title?: string
   message: string
   onRetry: () => void
+  /** The query's error: a refused Spotify sign-in shows Reconnect instead of Retry. */
+  error?: unknown
 }) {
+  if (isSpotifyReconnectError(error)) return <ReconnectSpotifyPrompt />
   return (
     <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
       <AlertTriangle className="h-8 w-8 text-amber-400" aria-hidden="true" />
@@ -103,7 +108,7 @@ export function ConnectSpotifyPrompt({ configured }: { configured: boolean }) {
         </p>
       </div>
       <a
-        href="/api/spotify/auth"
+        href={spotifySignInHref()}
         className={cn(
           'flex items-center gap-2 rounded-xl bg-[#1DB954] px-6 py-3 text-sm font-semibold text-white',
           'transition-opacity hover:opacity-90',
@@ -112,6 +117,56 @@ export function ConnectSpotifyPrompt({ configured }: { configured: boolean }) {
         )}
       >
         Connect Spotify
+      </a>
+    </div>
+  )
+}
+
+// ── ReconnectSpotifyPrompt ────────────────────────────────────────────────────
+// Spotify refused the saved sign-in. Retrying cannot mend that, so the one
+// thing on offer is signing in again, which comes straight back to this page.
+
+const SPOTIFY_BUTTON = cn(
+  'flex items-center gap-2 rounded-xl bg-[#1DB954] px-6 py-3 text-sm font-semibold text-white',
+  'transition-opacity hover:opacity-90',
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
+  'min-h-[44px]',
+)
+
+export function ReconnectSpotifyPrompt() {
+  return (
+    <div className="flex flex-col items-center justify-center gap-4 py-16 text-center" role="status">
+      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#1DB954]/10">
+        <Music2 className="h-8 w-8 text-[#1DB954]" aria-hidden="true" />
+      </div>
+      <div>
+        <p className="text-base font-semibold text-heading">Spotify needs you to sign in again</p>
+        <p className="mt-1 max-w-xs text-sm text-caption">
+          Spotify has signed Home Fairy out. Sign in once and you'll land right back here, with your music where you left it.
+        </p>
+      </div>
+      <a href={spotifySignInHref()} className={SPOTIFY_BUTTON}>
+        Reconnect Spotify
+      </a>
+    </div>
+  )
+}
+
+/** The same offer, compact, for a section among search results. */
+export function ReconnectSpotifyRow() {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" role="status">
+      <p className="text-xs text-caption">Spotify needs you to sign in again to show results here.</p>
+      <a
+        href={spotifySignInHref()}
+        className={cn(
+          'flex shrink-0 items-center rounded-lg bg-[#1DB954] px-3 py-2 text-xs font-semibold text-white',
+          'transition-opacity hover:opacity-90',
+          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
+          'min-h-[44px]',
+        )}
+      >
+        Reconnect Spotify
       </a>
     </div>
   )

@@ -8,7 +8,8 @@ import {
   Radio,
   RefreshCw,
 } from 'lucide-react'
-import { api } from '@/lib/api'
+import { api, isSpotifyReconnectError, spotifySignInHref } from '@/lib/api'
+import { ReconnectSpotifyRow } from './browse/BrowseShared'
 import { invalidateQueue } from '@/lib/queueCache'
 import type {
   SonosLibraryTrack,
@@ -688,8 +689,9 @@ function SpotifySection({
     queryKey: ['spotify-search', query],
     queryFn: () => api.spotify.search(query, ['track', 'album', 'artist', 'playlist']),
     staleTime: 60_000,
-    enabled: query.length > 0 && !!statusData?.connected,
+    enabled: query.length > 0 && !!statusData?.connected && !statusData?.needs_reconnect,
   })
+  const needsReconnect = !!statusData?.needs_reconnect || isSpotifyReconnectError(error)
 
   const trackItems = (data?.tracks?.items ?? []).filter((t): t is SpotifyTrack => t !== null)
   const artistItems = (data?.artists?.items ?? []).filter(Boolean) as SpotifyArtist[]
@@ -719,17 +721,20 @@ function SpotifySection({
       )}
       {!statusIsError && !statusData?.connected && (
         <p className="py-3 text-xs text-caption">
-          Connect Spotify in Settings to see results here
+          {statusData?.configured
+            ? <><a href={spotifySignInHref()} className="font-medium text-fairy-400 underline underline-offset-2">Connect Spotify</a> to see results here</>
+            : 'Connect Spotify in Settings to see results here'}
         </p>
       )}
-      {!statusIsError && statusData?.connected && isLoading && <SectionSkeleton />}
-      {!statusIsError && statusData?.connected && isError && (
+      {!statusIsError && statusData?.connected && needsReconnect && <ReconnectSpotifyRow />}
+      {!statusIsError && statusData?.connected && !needsReconnect && isLoading && <SectionSkeleton />}
+      {!statusIsError && statusData?.connected && !needsReconnect && isError && (
         <SectionError
           message={(error as Error).message ?? 'Failed to search Spotify'}
           onRetry={() => refetch()}
         />
       )}
-      {!statusIsError && statusData?.connected && !isLoading && !isError && totalCount === 0 && (
+      {!statusIsError && statusData?.connected && !needsReconnect && !isLoading && !isError && totalCount === 0 && (
         <p className="py-3 text-xs text-caption">No Spotify results for &ldquo;{query}&rdquo;</p>
       )}
       {totalCount > 0 && (

@@ -126,6 +126,7 @@ export function SpotifyAlbumDetail() {
         <ErrorState
           message={(error as Error).message ?? 'Failed to load tracks'}
           onRetry={() => refetch()}
+          error={error}
         />
       )}
 

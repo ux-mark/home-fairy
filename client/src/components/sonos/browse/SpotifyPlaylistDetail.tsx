@@ -110,6 +110,7 @@ export function SpotifyPlaylistDetail() {
         <ErrorState
           message={(metaError as Error)?.message ?? 'Failed to load playlist'}
           onRetry={() => refetchMeta()}
+          error={metaError}
         />
       </div>
     )
@@ -195,6 +196,7 @@ export function SpotifyPlaylistDetail() {
             <ErrorState
               message={(tracksError as Error)?.message ?? 'Failed to load tracks'}
               onRetry={() => refetchTracks()}
+              error={tracksError}
             />
           )}
 
