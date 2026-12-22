@@ -8,7 +8,7 @@ import { useToast } from '@/hooks/useToast'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { HomeSpeakerPopover } from '@/components/sonos/HomeSpeakerPopover'
 import { HomeVolumePopover } from '@/components/sonos/HomeVolumePopover'
-import { NoSpeakersReachable, SomeSpeakersUnreachable } from '@/components/sonos/SpeakersUnreachable'
+import { NoSpeakersReachable } from '@/components/sonos/SpeakersUnreachable'
 import { useSpeakerStatus } from '@/hooks/useSpeakerStatus'
 
 export function MusicQuickAction() {
@@ -175,7 +175,6 @@ export function MusicQuickAction() {
           borderColor="border-fairy-500"
         />
       </div>
-      <SomeSpeakersUnreachable status={speakerStatus} className="mt-2" />
     </section>
   )
 }
