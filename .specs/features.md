@@ -43,6 +43,8 @@ When speakers are configured, a three-button row replaces the single mute button
 - **Play / Pause** — plays or pauses all speakers simultaneously (icon-only, universally recognised)
 - **Mute / Unmute** — mutes or unmutes all speakers simultaneously (icon-only)
 
+When speakers are set up but none of them answers (switched off, asleep, or on another network), the row is replaced by "Speakers can't be reached", naming each speaker and asking you to check they're switched on and on the same Wi-Fi as Home Fairy. **Try again** looks for them straight away (about ten seconds when nothing answers) and says what it found. When at least one answers, the row shows as normal, with no message. The tile follows the speakers live, so one coming back shows without a reload. With no Sonos set up at all, the tile stays hidden.
+
 ### Auto / Manual Room Toggle
 **Status**: available
 
@@ -341,6 +343,8 @@ Three tabs: Now Playing, Browse, and Favourites. Each tab is accessible via the 
 
 Speaker cards showing now-playing information (album art, track title, artist) with playback state badge (Playing / Paused / Stopped). Each card has Play/Pause, Stop (when active), and Change Music buttons. Master volume slider at the top adjusts all speakers simultaneously. Per-speaker volume sliders (horizontal, debounced) are shown on each card.
 
+When some speakers aren't answering, one line above the cards names them, with **Try again**. When none answer, the tab says "Speakers can't be reached" straight away, naming them, instead of waiting for each speaker to time out.
+
 ### Browse Tab
 **Status**: available
 
@@ -473,6 +477,8 @@ Configure the OpenWeather API key from the UI. Test connection uses your saved l
 **Status**: available
 
 Configure Spotify Client ID and Client Secret from the UI. The Redirect URI is derived from your public base URL (also set here) and shown read-only with a Copy button — paste it into the Spotify developer console under "Redirect URIs". Test connection runs a client-credentials grant. Migrated from `.env`.
+
+The **Spotify developer app** card is a one-time setup, so once the public base URL, Client ID and Client Secret are saved it folds down to one line marked "Set up"; press it to open and change anything. Until then it is open and marked "Not set up yet". Saving it leaves it open for the rest of that visit, so you can test the connection.
 
 ### Spotify reconnect
 **Status**: available
