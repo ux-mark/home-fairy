@@ -6,11 +6,12 @@ import { mkdirSync, readFileSync, readdirSync, unlinkSync } from 'fs'
 import { readFile, writeFile, readdir, stat, unlink, utimes } from 'fs/promises'
 import { join } from 'path'
 import { db, getAll, getOne, run } from '../db/index.js'
-import { sonosClient } from '../lib/sonos-client.js'
+import { sonosClient, type SonosZone } from '../lib/sonos-client.js'
 import { speakerRegistry, withSpeakerByRoom, SpeakerNotFoundError } from '../lib/speaker-registry.js'
 import { musicBrainzClient, type ArtistCountryRow } from '../lib/musicbrainz-client.js'
 import { spotifyClient } from '../lib/spotify-client.js'
 import { sonosManager } from '../lib/sonos-manager.js'
+import { unreachableSpeakers } from '../lib/sonos-reach.js'
 import { emit } from '../lib/socket.js'
 import { findPodcastFeedUrl, getLatestEpisodeUrl } from '../lib/podcast-resolver.js'
 import { classifySourceUri } from '../lib/source-uri.js'
@@ -1648,9 +1649,14 @@ router.get('/play-status', (_req: Request, res: Response) => {
   })
 })
 
-// GET /mute-status — get mute state across all zones
-router.get('/mute-status', (_req: Request, res: Response) => {
-  const zones = sonosManager.getZones()
+/**
+ * Mute state across all zones, and which of the speakers Home Fairy is set
+ * up for are not answering. configuredSpeakers 0 means no Sonos is set up
+ * here at all.
+ */
+function speakerStatus(zones: SonosZone[]) {
+  const configured = getAll<{ speaker_name: string }>('SELECT speaker_name FROM sonos_speakers ORDER BY room_name')
+    .map(s => s.speaker_name)
   let totalSpeakers = 0
   let mutedCount = 0
   for (const zone of zones) {
@@ -1660,11 +1666,23 @@ router.get('/mute-status', (_req: Request, res: Response) => {
       mutedCount += memberCount
     }
   }
-  res.json({
+  return {
     allMuted: totalSpeakers > 0 && mutedCount === totalSpeakers,
     mutedCount,
     totalSpeakers,
-  })
+    configuredSpeakers: configured.length,
+    unreachable: unreachableSpeakers(configured, zones),
+  }
+}
+
+// GET /mute-status — see speakerStatus
+router.get('/mute-status', (_req: Request, res: Response) => {
+  res.json(speakerStatus(sonosManager.getZones()))
+})
+
+// POST /mute-status/refresh — look for the speakers again now (Try again)
+router.post('/mute-status/refresh', async (_req: Request, res: Response) => {
+  res.json(speakerStatus(await sonosManager.refreshZonesNow()))
 })
 
 // GET /speakers/:room/linked-devices — get device links for a speaker room

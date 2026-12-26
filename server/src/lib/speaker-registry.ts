@@ -23,6 +23,7 @@
  */
 
 import dgram from 'dgram'
+import net from 'net'
 import { networkInterfaces } from 'os'
 import axios from 'axios'
 import type { ZoneGroup, ZoneMember } from '@svrooij/sonos/lib/models'
@@ -52,6 +53,8 @@ const REFRESH_INTERVAL_MS = 5 * 60 * 1000   // 5 minutes
 const STARTUP_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000]
 const DEVICE_DESCRIPTION_TIMEOUT_MS = 3_000
 const SUBNET_SCAN_CONCURRENCY = 32
+// A speaker accepts on :1400 in milliseconds; an empty address never does.
+const SUBNET_KNOCK_TIMEOUT_MS = 700
 // Zones and every state read ask for topology; one read serves a burst.
 const TOPOLOGY_CACHE_MS = 2_000
 
@@ -86,7 +89,7 @@ export interface ResolvedRoom {
   coordinator: SpeakerInfo
 }
 
-function normalizeRoomName(name: string): string {
+export function normalizeRoomName(name: string): string {
   // Sonos room names can contain typographic apostrophes (Butler's vs Butler\u2019s)
   // and varying whitespace. Normalize for lookup parity.
   return name
@@ -204,6 +207,20 @@ function getSubnetCandidates(): string[] {
   return []
 }
 
+/** Whether anything accepts a TCP connection at ip:port within the time. */
+export function portAnswers(ip: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: ip, port })
+    const done = (answered: boolean) => {
+      socket.destroy()
+      resolve(answered)
+    }
+    socket.setTimeout(timeoutMs, () => done(false))
+    socket.once('connect', () => done(true))
+    socket.once('error', () => done(false))
+  })
+}
+
 /**
  * Probe each candidate IP for a Sonos device_description.xml in parallel,
  * bounded by SUBNET_SCAN_CONCURRENCY. Used as the SSDP fallback path.
@@ -217,6 +234,9 @@ async function subnetScan(): Promise<SpeakerInfo[]> {
   const workers = Array.from({ length: SUBNET_SCAN_CONCURRENCY }, async () => {
     while (cursor < candidates.length) {
       const ip = candidates[cursor++]
+      // Most addresses hold nothing: a quick knock on :1400 first, so the
+      // sweep takes seconds, not the device description's timeout each.
+      if (!(await portAnswers(ip, 1400, SUBNET_KNOCK_TIMEOUT_MS))) continue
       const info = await fetchSpeakerInfo(ip)
       if (info) found.push(info)
     }

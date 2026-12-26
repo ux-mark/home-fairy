@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, AlertTriangle } from 'lucide-react'
+import { Check, CheckCircle, Copy, AlertTriangle } from 'lucide-react'
 import { api } from '@/lib/api'
 import type { SpotifySettingsDto, SettingsTestResult, SpotifyRedirectUriDto } from '@/lib/api'
 import { useToast } from '@/hooks/useToast'
-import { Section } from './Section'
+import { Accordion } from '@/components/ui/Accordion'
 import { SecretInput } from './SecretInput'
 import { TestResultBadge } from './TestResultBadge'
 
@@ -44,6 +44,10 @@ export function SpotifySection() {
   const [clientSecret, setClientSecret] = useState('')
   const [testResult, setTestResult] = useState<SettingsTestResult | null>(null)
   const [copied, setCopied] = useState(false)
+  // Open or folded is settled once per visit, from whether it was set up
+  // when Settings opened; a press changes it. Saving it mid-visit doesn't
+  // fold it away from under the owner.
+  const [openChoice, setOpenChoice] = useState<boolean | null>(null)
 
   const secretStored = data?.clientSecret === SET
 
@@ -142,8 +146,33 @@ export function SpotifySection() {
   const redirectUri = redirect?.redirectUri ?? null
   const publicBaseUrlSet = redirect?.publicBaseUrl != null && redirect.publicBaseUrl !== ''
 
+  // Set up once, then rarely touched: folded away when it is, open and
+  // flagged when it isn't. Stays folded while loading.
+  const loaded = !!data && !!redirect
+  const setUp = loaded && publicBaseUrlSet && !!data.clientId && secretStored
+  if (openChoice === null && loaded) setOpenChoice(!setUp)
+  const open = openChoice ?? false
+
   return (
-    <Section title="Spotify developer app">
+    <Accordion
+      id="spotify-developer-app"
+      title="Spotify developer app"
+      open={open}
+      onToggle={() => setOpenChoice(!open)}
+      trailing={
+        !loaded ? null : setUp ? (
+          <span className="inline-flex items-center gap-1 text-xs text-caption">
+            <CheckCircle className="h-3.5 w-3.5 text-green-400" aria-hidden="true" />
+            Set up
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 dark:text-amber-400">
+            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+            Not set up yet
+          </span>
+        )
+      }
+    >
       <p className="text-caption text-xs mb-4">
         Spotify Developer credentials and the public-facing address Spotify's
         OAuth callback will hit.
@@ -322,6 +351,6 @@ export function SpotifySection() {
           />
         </div>
       </div>
-    </Section>
+    </Accordion>
   )
 }
