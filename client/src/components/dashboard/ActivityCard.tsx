@@ -353,33 +353,32 @@ export default function ActivityCard({ activity, open, onToggle }: ActivityCardP
     () => activity?.roomRanking.map((r) => r.room) ?? [],
     [activity],
   )
-  const [activeRooms, setActiveRooms] = useState<Set<string>>(() => new Set(allRooms))
+  // The rooms the person switched off; every other room is shown, including
+  // rooms that arrive with later data.
+  const [hiddenRooms, setHiddenRooms] = useState<Set<string>>(() => new Set())
+  const activeRooms = useMemo(
+    () => new Set(allRooms.filter((r) => !hiddenRooms.has(r))),
+    [allRooms, hiddenRooms],
+  )
 
-  // Keep active rooms in sync when data changes
   const roomIndexMap = useMemo(() => {
     const map = new Map<string, number>()
     allRooms.forEach((r, i) => map.set(r, i))
     return map
   }, [allRooms])
 
-  // If allRooms changed (e.g., on first load), ensure activeRooms matches
-  useMemo(() => {
-    if (allRooms.length > 0 && activeRooms.size === 0) {
-      setActiveRooms(new Set(allRooms))
-    }
-  }, [allRooms, activeRooms.size])
-
   function toggleRoom(room: string) {
-    setActiveRooms((prev) => {
-      const next = new Set(prev)
-      if (next.has(room)) {
-        // Don't allow deselecting all rooms
-        if (next.size > 1) next.delete(room)
-      } else {
-        next.add(room)
-      }
-      return next
-    })
+    if (activeRooms.has(room)) {
+      // Don't allow deselecting all rooms
+      if (activeRooms.size <= 1) return
+      setHiddenRooms((prev) => new Set(prev).add(room))
+    } else {
+      setHiddenRooms((prev) => {
+        const next = new Set(prev)
+        next.delete(room)
+        return next
+      })
+    }
   }
 
   if (!activity) {

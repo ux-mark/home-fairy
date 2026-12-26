@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle, Loader2, Wand2 } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -42,23 +42,22 @@ export function LocationLocaleSection() {
     queryFn: () => api.settings.getGroup<LocationSettingsDto>('location'),
   })
 
-  const [lat, setLat] = useState('')
-  const [lon, setLon] = useState('')
-  const [tz, setTz] = useState('')
-  const [locale, setLocale] = useState('')
+  // The fields the person has edited (or Detect filled); the rest show what
+  // is saved, and stay current if the settings are refetched meanwhile.
+  const [draft, setDraft] = useState<Partial<Record<'lat' | 'lon' | 'tz' | 'locale', string>>>({})
+  const lat = draft.lat ?? (data?.latitude == null ? '' : String(data.latitude))
+  const lon = draft.lon ?? (data?.longitude == null ? '' : String(data.longitude))
+  const tz = draft.tz ?? data?.timezone ?? ''
+  const locale = draft.locale ?? data?.locale ?? ''
+  const setLat = (v: string) => setDraft((d) => ({ ...d, lat: v }))
+  const setLon = (v: string) => setDraft((d) => ({ ...d, lon: v }))
+  const setTz = (v: string) => setDraft((d) => ({ ...d, tz: v }))
+  const setLocale = (v: string) => setDraft((d) => ({ ...d, locale: v }))
   const [testResult, setTestResult] = useState<SettingsTestResult | null>(null)
   const [detecting, setDetecting] = useState(false)
   const [detectResult, setDetectResult] = useState<AutoDetectResult | null>(null)
 
-  useEffect(() => {
-    if (!data) return
-    setLat(data.latitude === null ? '' : String(data.latitude))
-    setLon(data.longitude === null ? '' : String(data.longitude))
-    setTz(data.timezone)
-    setLocale(data.locale)
-  }, [data])
-
-  const tzOptions = useMemo(supportedTimezones, [])
+  const tzOptions = useMemo(() => supportedTimezones(), [])
 
   const latError = useMemo(() => {
     if (lat === '') return null
@@ -97,8 +96,10 @@ export function LocationLocaleSection() {
 
   const saveMutation = useMutation({
     mutationFn: () => api.settings.putGroup<LocationSettingsDto>('location', buildBody()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings', 'location'] })
+    onSuccess: async () => {
+      // Back to showing what is saved, once the saved values are in.
+      await queryClient.invalidateQueries({ queryKey: ['settings', 'location'] })
+      setDraft({})
       setTestResult(null)
       toast({ message: 'Settings saved' })
     },

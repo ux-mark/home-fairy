@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { WeatherSettingsDto, SettingsTestResult } from '@/lib/api'
@@ -21,8 +21,6 @@ export function WeatherSection() {
   const [apiKey, setApiKey] = useState('')
   const [testResult, setTestResult] = useState<SettingsTestResult | null>(null)
 
-  useEffect(() => { if (data) setApiKey('') }, [data])
-
   const apiKeyStored = data?.apiKey === SET
   const isDirty = apiKey !== ''
 
@@ -30,6 +28,8 @@ export function WeatherSection() {
     mutationFn: () => api.settings.putGroup<WeatherSettingsDto>('weather', { apiKey }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings', 'weather'] })
+      // The secret is stored now; the field goes back to showing that it is set.
+      setApiKey('')
       setTestResult(null)
       toast({ message: 'Settings saved' })
     },
