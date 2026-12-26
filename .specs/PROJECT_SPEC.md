@@ -115,7 +115,7 @@ cd client && npm run lint
 # Deploy to Pi (from the owner's Mac; or press Release in Code Fairy)
 bash deploy-to-pi.sh                  # deploy what the Pi's checkout has
 bash deploy-to-pi.sh --ref <sha>      # move the Pi to that commit first, then deploy
-bash deploy-to-pi.sh --check          # read-only: Node and its floor, C++ toolchain, PM2, commit
+bash deploy-to-pi.sh --check          # read-only: Node and its floor, npm, architecture and libc, C++ toolchain, PM2, commit
 
 # Release phase logic (unit tests)
 npm run test:release
