@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { CirclePause, CircleSlash, Zap } from 'lucide-react'
 import { api } from '@/lib/api'
 import type { AutoPlayRule, ModeWithTriggers } from '@/lib/api'
@@ -84,43 +85,30 @@ export function AutoPlayRuleEditor({
   const [triggerType, setTriggerType] = useState<TriggerType>(initialTriggerType)
   const [sourceValue, setSourceValue] = useState<string>(initialSourceValue)
   const [maxPlays, setMaxPlays] = useState<string>(initialMaxPlays)
-  const [podcastFeedUrl, setPodcastFeedUrl] = useState<string | null>(initialPodcastFeedUrl)
-  const [podcastResolving, setPodcastResolving] = useState(false)
-  const [podcastFailed, setPodcastFailed] = useState(false)
-  const [manualFeedUrl, setManualFeedUrl] = useState('')
+  // A feed address typed for the favourite it was typed against.
+  const [manualFeed, setManualFeed] = useState<{ favourite: string; url: string }>({ favourite: '', url: '' })
   const [schedule, setSchedule] = useState<ScheduleValue>(initialSchedule)
   const [scheduleValid, setScheduleValid] = useState(true)
 
-  // ── Podcast auto-detect when favourite changes ─────────────────────────────
-  useEffect(() => {
-    if (!favourite || favourite === '__continue__') {
-      setPodcastFeedUrl(null)
-      setPodcastFailed(false)
-      setManualFeedUrl('')
-      return
-    }
-    let cancelled = false
-    setPodcastResolving(true)
-    setPodcastFailed(false)
-    api.sonos.resolvePodcast(favourite).then(result => {
-      if (cancelled) return
-      setPodcastResolving(false)
-      if (result.isPodcast) {
-        if (result.feedUrl) {
-          // Preserve a previously-saved feed URL on edit if the lookup races.
-          setPodcastFeedUrl(prev => prev ?? result.feedUrl)
-        } else {
-          setPodcastFailed(true)
-          if (!isEdit) setPodcastFeedUrl(null)
-        }
-      } else {
-        setPodcastFeedUrl(null)
-      }
-    }).catch(() => {
-      if (!cancelled) setPodcastResolving(false)
-    })
-    return () => { cancelled = true }
-  }, [favourite, isEdit])
+  // ── Podcast auto-detect for the chosen favourite ───────────────────────────
+  const podcastTarget = favourite && favourite !== '__continue__' ? favourite : null
+  const podcastLookup = useQuery({
+    queryKey: ['sonos', 'resolve-podcast', podcastTarget],
+    queryFn: () => api.sonos.resolvePodcast(podcastTarget as string),
+    enabled: podcastTarget !== null,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const lookup = podcastTarget ? podcastLookup.data : undefined
+  const podcastResolving = podcastTarget !== null && podcastLookup.isLoading
+  // The feed saved with this rule, kept while its favourite is unchanged.
+  const savedFeedUrl = isEdit && favourite === initialFavourite ? initialPodcastFeedUrl : null
+  const podcastFeedUrl = !podcastTarget || (lookup && !lookup.isPodcast)
+    ? null
+    : savedFeedUrl ?? lookup?.feedUrl ?? null
+  const podcastFailed = !!lookup?.isPodcast && !lookup.feedUrl
+  const manualFeedUrl = manualFeed.favourite === favourite ? manualFeed.url : ''
+  const setManualFeedUrl = (url: string) => setManualFeed({ favourite, url })
 
   // ── Derived ────────────────────────────────────────────────────────────────
   const effectiveTrigger: TriggerType = favourite === '__continue__'

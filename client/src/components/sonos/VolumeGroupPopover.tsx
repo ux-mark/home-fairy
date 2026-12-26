@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import * as Popover from '@radix-ui/react-popover'
 import { X } from 'lucide-react'
@@ -62,9 +62,10 @@ export function VolumeGroupPopover({
   // Delta-driven member volumes during main slider drag
   const [memberOverrides, setMemberOverrides] = useState<Map<string, number>>(new Map())
 
-  useEffect(() => {
-    if (open) {
-      // Capture snapshot on open
+  // Opening takes the snapshot, in the same event, so drags start from the
+  // volumes as they were when the popover opened.
+  function changeOpen(next: boolean) {
+    if (next && !open) {
       const snap = new Map<string, number>()
       for (const entry of speakerList) {
         snap.set(entry.speakerName, entry.state?.volume ?? 0)
@@ -73,11 +74,12 @@ export function VolumeGroupPopover({
       baseMainVolume.current = value
       setMemberOverrides(new Map())
     }
-  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+    setOpen(next)
+  }
 
   function handleInteractionStart() {
     if (isGrouped && !open) {
-      setOpen(true)
+      changeOpen(true)
     }
   }
 
@@ -112,7 +114,7 @@ export function VolumeGroupPopover({
   }
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open} onOpenChange={changeOpen}>
       <Popover.Anchor asChild>
         <div>
           <SonosVolumeControl
@@ -132,7 +134,7 @@ export function VolumeGroupPopover({
           align="start"
           sideOffset={8}
           onOpenAutoFocus={e => e.preventDefault()}
-          onInteractOutside={() => setOpen(false)}
+          onInteractOutside={() => changeOpen(false)}
           className={cn(
             'z-50 w-[calc(100vw-2rem)] max-w-sm rounded-xl',
             'border border-[var(--border-primary)] bg-[var(--bg-secondary)] shadow-xl',
