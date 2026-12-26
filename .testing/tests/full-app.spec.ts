@@ -520,6 +520,12 @@ test('Room Detail Page shows settings, tabs, and save button', async ({ page }) 
   const lightsContent = page.locator('[data-state="active"][role="tabpanel"]')
   await expect(lightsContent).toBeVisible()
 
+  // A light group's "Assign all" sits beside the group's toggle, not inside
+  // it: no button inside a button anywhere on the page
+  await expect(lightsContent.getByRole('button', { name: 'Assign all 1 from Living' })).toBeVisible()
+  await expect(lightsContent.getByRole('button', { name: 'Living 1', exact: true })).toBeVisible()
+  expect(await page.locator('button button, button a[href], a[href] button').count()).toBe(0)
+
   await page.screenshot({ path: '.testing/results/03-room-detail.png', fullPage: true })
 })
 
