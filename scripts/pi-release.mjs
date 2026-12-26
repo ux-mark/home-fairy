@@ -69,7 +69,7 @@ export function parseCheck(text) {
   return out
 }
 
-/** Whether Node version `have` ("v24.22.3" or "24.22.3") is at least `floor`. */
+/** Whether version `have` ("v24.22.3" or "24.22.3"; Node's or npm's) is at least `floor`. */
 export function nodeAtLeast(have, floor) {
   const h = String(have).replace(/^v/, '').split('.').map(Number)
   const f = String(floor).replace(/^>=/, '').split('.').map(Number)
@@ -87,6 +87,15 @@ export function floorFrom(packageJsonText) {
   const node = JSON.parse(packageJsonText)?.engines?.node
   if (!node) throw new Stop('server/package.json names no Node floor (engines.node).')
   return String(node).replace(/^>=\s*/, '')
+}
+
+/**
+ * The npm floor in a server/package.json's text ("engines.npm"), or '' when it
+ * names none: a release from before allowScripts needs no particular npm.
+ */
+export function npmFloorFrom(packageJsonText) {
+  const npm = JSON.parse(packageJsonText)?.engines?.npm
+  return npm ? String(npm).replace(/^>=\s*/, '') : ''
 }
 
 /** What the toolchain lines say: can the Pi compile a native module? */
@@ -342,6 +351,15 @@ const phases = {
       throw new Stop(`The Pi runs Node ${c.node}; the release's server needs ${floor} or later. Upgrade Node on the Pi, then release again. Nothing has moved.`)
     }
     say(`Node ${c.node} meets the release's floor, ${floor}.`)
+
+    // npm 11.19 is the first that reads allowScripts, which lets better-sqlite3
+    // install without a compiler (npm/cli#9837). deploy-to-pi.sh stops on an
+    // older one too, but by then main has been promoted; here nothing has moved.
+    const npmFloor = npmFloorFrom(git('show', `${rel.to}:server/package.json`))
+    if (npmFloor && !nodeAtLeast(c.npm, npmFloor)) {
+      throw new Stop(`The Pi runs npm ${c.npm || 'none'}; the release's server needs npm ${npmFloor} or later, the first that installs better-sqlite3 without a compiler. Upgrade npm on the Pi (npm install -g npm@11), then release again. Nothing has moved.`)
+    }
+    if (npmFloor) say(`npm ${c.npm} meets the release's floor, ${npmFloor}.`)
 
     const tc = toolchain(c)
     say(tc.complete
