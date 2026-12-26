@@ -75,9 +75,9 @@ test('Settings Music section shows Connect Spotify link when Spotify is disconne
   // Music is inside a collapsed accordion — open it first
   await openMusicAccordion(page)
 
-  // The Spotify section heading — the disconnected state also renders the
-  // setup-wizard headings ("Step 1 — …"), so match exactly and take the first
-  await expect(page.getByRole('heading', { name: 'Spotify', exact: true }).first()).toBeVisible()
+  // The Spotify account section heading — the disconnected state also renders
+  // the setup-wizard headings ("Step 1 — …"), so match exactly
+  await expect(page.getByRole('heading', { name: 'Spotify account', exact: true })).toBeVisible()
 
   // Connect Spotify link should be visible
   const connectLink = page.getByRole('link', { name: 'Connect Spotify' })
@@ -86,9 +86,9 @@ test('Settings Music section shows Connect Spotify link when Spotify is disconne
   await page.screenshot({ path: '.testing/results/sonos-spotify-01-disconnected.png', fullPage: true })
 })
 
-// ── Test (b): Connect Spotify link href is "/api/spotify/auth" ───────────────
+// ── Test (b): Connect Spotify link starts sign-in and comes back to Music ────
 
-test('Connect Spotify link points to /api/spotify/auth', async ({ page }) => {
+test('Connect Spotify link points to /api/spotify/auth and returns to Music', async ({ page }) => {
   test.setTimeout(30_000)
   collectConsoleErrors(page, 'Spotify-link-href')
 
@@ -102,7 +102,11 @@ test('Connect Spotify link points to /api/spotify/auth', async ({ page }) => {
   await openMusicAccordion(page)
 
   const connectLink = page.getByRole('link', { name: 'Connect Spotify' })
-  await expect(connectLink).toHaveAttribute('href', '/api/spotify/auth')
+  // Sign-in comes back to the Music settings it started from
+  await expect(connectLink).toHaveAttribute(
+    'href',
+    `/api/spotify/auth?return=${encodeURIComponent('/settings?section=music')}`,
+  )
 
   await page.screenshot({ path: '.testing/results/sonos-spotify-02-link-href.png', fullPage: true })
 })
