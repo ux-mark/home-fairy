@@ -79,8 +79,10 @@ home-fairy/
 - Fixtures location: `.testing/fixtures/`
 - Screenshots/traces location: `.testing/results/`
 - Visual regression baselines: `.testing/baselines/`
-- Command: `npx playwright test --config .testing/playwright.config.ts`
-- Smoke command: `npx playwright test --config .testing/playwright.config.ts --grep @smoke`
+- Command: `npm run test:e2e` (from the repo root or `client/`; extra arguments go after `--`, e.g. `npm run test:e2e -- --reporter=list`)
+- Smoke command: `npm run test:e2e -- --grep @smoke`
+- Why a script: the config sits in `.testing/`, outside `client/`, so Node cannot find `@playwright/test` (installed in `client/`) from it; the script points `NODE_PATH` at `client/node_modules`
+- Browser: the Chromium build that `client/`'s `@playwright/test` names (`npx playwright install chromium` from `client/` after moving Playwright)
 - Base URL: `http://localhost:8100` (isolated from production; unmocked API calls go to a dead-port proxy via `VITE_API_PROXY`)
 - Browsers: chromium (Mobile 375x812, Desktop 1280x720)
 
@@ -101,7 +103,7 @@ pm2 restart home-fairy
 pm2 logs home-fairy
 
 # Tests
-npx playwright test --config .testing/playwright.config.ts --reporter=list
+npm run test:e2e -- --reporter=list
 
 # Type checking
 cd client && npx tsc --noEmit
@@ -113,7 +115,7 @@ cd client && npm run lint
 # Deploy to Pi (from the owner's Mac; or press Release in Code Fairy)
 bash deploy-to-pi.sh                  # deploy what the Pi's checkout has
 bash deploy-to-pi.sh --ref <sha>      # move the Pi to that commit first, then deploy
-bash deploy-to-pi.sh --check          # read-only: Node and its floor, C++ toolchain, PM2, commit
+bash deploy-to-pi.sh --check          # read-only: Node and its floor, npm, architecture and libc, C++ toolchain, PM2, commit
 
 # Release phase logic (unit tests)
 npm run test:release
@@ -145,7 +147,7 @@ DEV_ADMIN_PASSWORD=       # Dev only (default fairy-dev-password)
 ```
 
 ### Development server
-Code Fairy starts `npm run dev` with one `PORT` per checkout, and its preview link (`https://<env>.fairy:<host port>`) opens the whole app. When `NODE_ENV` is not `production` the server also, at start (`server/src/lib/dev-setup.ts`):
+Code Fairy starts `npm run dev` with one `PORT` per checkout, and its preview link (`https://<env>.fairy:<host port>`) opens the whole app. `tsx watch` restarts the server for its own files only (`--exclude '../client/**'`): client files hot-reload through Vite, and Vite's temporary config file in `client/node_modules/.vite-temp` would otherwise restart the server over and over. When `NODE_ENV` is not `production` the server also, at start (`server/src/lib/dev-setup.ts`):
 - creates or updates the Better Auth tables (production's were made once with `npx auth migrate`, and are left alone);
 - makes a dev admin when the database has no users at all, from `DEV_ADMIN_*` or the defaults above;
 - trusts sign-in from the page's own address (Origin matching Host or X-Forwarded-Host), besides the fixed list production uses.
@@ -248,6 +250,6 @@ Every device type has a dedicated detail route. Links to devices must use the co
 Repository: https://github.com/ux-mark/home-fairy
 
 ## Known Constraints
-- @playwright/test is installed in `client/` (run playwright commands from `client/` or ensure the binary is accessible)
+- @playwright/test is installed in `client/`: run the E2E suite with `npm run test:e2e`, which lets the config in `.testing/` find it
 - SQLite database is local-only — no replication
 - Authentication via Better Auth (email/password, admin plugin, 30-day sessions)

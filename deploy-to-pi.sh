@@ -7,8 +7,9 @@ set -euo pipefail
 #                                         (up to 5 timestamped backups kept on the Pi)
 #   bash deploy-to-pi.sh --ref <sha>      move the Pi's checkout to that commit first
 #                                         (fetched from GitHub), then deploy it
-#   bash deploy-to-pi.sh --check          read-only: Node, the C++ toolchain, PM2 and
-#                                         the commit the Pi runs. Changes nothing.
+#   bash deploy-to-pi.sh --check          read-only: Node, npm, the architecture, the
+#                                         C++ toolchain, PM2 and the commit the Pi
+#                                         runs. Changes nothing.
 #   --target <address>                    the Pi's address, named so Code Fairy's
 #                                         production gate sees it; must match the
 #                                         address the connection goes to
@@ -67,6 +68,11 @@ if command -v node >/dev/null 2>&1 && node -e "
   for (let i = 0; i < 3; i++) { if (have[i] !== want[i]) process.exit(have[i] > want[i] ? 0 : 1) }
 " "$NODE_FLOOR"; then echo "node_ok: yes"; else echo "node_ok: no"; fi
 echo "npm: $(npm -v 2>/dev/null || echo none)"
+# Which native binaries can load: Node's own architecture decides (a Pi can run
+# a 64-bit kernel under 32-bit software), and the C library (glibc or musl).
+echo "arch.node: $(node -p 'process.platform + "-" + process.arch' 2>/dev/null || echo none)"
+echo "arch.kernel: $(uname -m)"
+echo "libc: $(ldd --version 2>&1 | head -1)"
 for tool in make g++ python3; do
   if command -v "$tool" >/dev/null 2>&1; then
     echo "tool.$tool: $("$tool" --version 2>&1 | head -1)"

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
-import { useWindowVirtualizer } from '@tanstack/react-virtual'
+import { WindowVirtualList } from '@/components/ui/WindowVirtualList'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as Popover from '@radix-ui/react-popover'
@@ -568,48 +568,24 @@ function VirtualisedPinnedList({
   pickMode?: boolean
   selectedUri?: string
 }) {
-  const parentRef = useRef<HTMLDivElement>(null)
-  const virtualizer = useWindowVirtualizer({
-    count: pinned.length,
-    estimateSize: () => 68,
-    overscan: 6,
-    scrollMargin: parentRef.current?.offsetTop ?? 0,
-    getItemKey: i => pinned[i].playlist_id,
-  })
   return (
-    <div
-      ref={parentRef}
-      role="list"
+    <WindowVirtualList
+      items={pinned}
+      estimateSize={68}
+      overscan={6}
+      getKey={p => p.playlist_id}
       className="-mx-4 mb-2"
-      style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-    >
-      {virtualizer.getVirtualItems().map(item => {
-        const p = pinned[item.index]
-        return (
-          <div
-            key={item.key}
-            data-index={item.index}
-            ref={virtualizer.measureElement}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
-            }}
-          >
-            <PinnedPlaylistRow
-              pinned={p}
-              speaker={speaker}
-              onSelect={onSelectPinned}
-              pickMode={pickMode}
-              isSelected={selectedUri === p.uri}
-              wrapAs="div"
-            />
-          </div>
-        )
-      })}
-    </div>
+      renderItem={p => (
+        <PinnedPlaylistRow
+          pinned={p}
+          speaker={speaker}
+          onSelect={onSelectPinned}
+          pickMode={pickMode}
+          isSelected={selectedUri === p.uri}
+          wrapAs="div"
+        />
+      )}
+    />
   )
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 
 /**
@@ -51,12 +51,16 @@ function writeStoredScroll(url: string, y: number): void {
 export function useScrollRestoration() {
   const location = useLocation()
   const navigationType = useNavigationType()
-  const currentUrl = useRef<string>(location.pathname + location.search)
+  const url = location.pathname + location.search
+  const currentUrl = useRef<string>(url)
 
-  // Update currentUrl during render so scroll events fired by the browser
-  // after DOM commit (e.g. clamp when a new shorter route renders) write
-  // to the NEW url, not to the outgoing page.
-  currentUrl.current = location.pathname + location.search
+  // Point at the new URL as the route commits, so scroll events the browser
+  // fires after it (e.g. the clamp when a shorter route renders) write to the
+  // NEW url, not the outgoing page. A layout effect runs during the commit,
+  // before the browser dispatches those events.
+  useLayoutEffect(() => {
+    currentUrl.current = url
+  }, [url])
 
   useEffect(() => {
     const handler = () => {

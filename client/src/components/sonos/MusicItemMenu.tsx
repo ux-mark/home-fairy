@@ -4,6 +4,7 @@ import { Heart, ListEnd, ListPlus, ListStart, ListMusic, MoreVertical, Pin, Tras
 import { cn } from '@/lib/utils'
 import { AddToFairylistDialog } from './AddToFairylistDialog'
 import { AddToSpotifyPlaylistDialog } from './AddToSpotifyPlaylistDialog'
+import { useMenuDismiss } from '@/hooks/useMenuDismiss'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -80,6 +81,8 @@ export function MusicItemMenu({
   const [fairylistOpen, setFairylistOpen] = useState(false)
   const [spotifyPlaylistOpen, setSpotifyPlaylistOpen] = useState(false)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLUListElement>(null)
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), menuBtnRef, menuRef)
 
   // Count menu items for height estimation
   let itemCount = 1 // Add to Fairylist (always shown)
@@ -115,7 +118,6 @@ export function MusicItemMenu({
           type="button"
           disabled={disabled}
           onClick={handleOpen}
-          onBlur={() => setTimeout(() => setMenuOpen(false), 150)}
           aria-label={`More options for ${label}`}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
@@ -128,6 +130,7 @@ export function MusicItemMenu({
           menuPos &&
           createPortal(
             <ul
+              ref={menuRef}
               role="menu"
               style={{ position: 'fixed', top: menuPos.top, right: menuPos.right }}
               className="z-[200] min-w-[200px] overflow-hidden rounded-xl border border-[var(--border-primary)] bg-[var(--bg-secondary)] py-1 shadow-lg"

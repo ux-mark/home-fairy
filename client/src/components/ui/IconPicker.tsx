@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { LucideIcon, ICON_CATEGORIES } from './LucideIcon'
+import { LucideIcon } from './LucideIcon'
+import { ICON_CATEGORIES } from './icon-categories'
 
 interface IconPickerProps {
   /** Currently selected icon name (kebab-case) */

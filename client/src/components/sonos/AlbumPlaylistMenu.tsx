@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { useToast } from '@/hooks/useToast'
 import { cn } from '@/lib/utils'
 import { AddToFairylistDialog } from './AddToFairylistDialog'
+import { useMenuDismiss } from '@/hooks/useMenuDismiss'
 
 interface AlbumPlaylistMenuProps {
   uri: string
@@ -20,6 +21,8 @@ export function AlbumPlaylistMenu({ uri, title, artUri, source, speaker }: Album
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null)
   const [fairylistOpen, setFairylistOpen] = useState(false)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLUListElement>(null)
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), menuBtnRef, menuRef)
   const { toast } = useToast()
 
   const addToQueue = useMutation({
@@ -70,7 +73,6 @@ export function AlbumPlaylistMenu({ uri, title, artUri, source, speaker }: Album
           type="button"
           disabled={!speaker}
           onClick={handleOpen}
-          onBlur={() => setTimeout(() => setMenuOpen(false), 150)}
           aria-label={`More options for ${title}`}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
@@ -88,6 +90,7 @@ export function AlbumPlaylistMenu({ uri, title, artUri, source, speaker }: Album
           menuPos &&
           createPortal(
             <ul
+              ref={menuRef}
               role="menu"
               style={{ position: 'fixed', top: menuPos.top, right: menuPos.right }}
               className="z-[200] min-w-[180px] overflow-hidden rounded-xl border border-[var(--border-primary)] bg-[var(--bg-secondary)] py-1 shadow-lg"

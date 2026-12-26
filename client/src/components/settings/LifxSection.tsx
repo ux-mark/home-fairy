@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { LifxSettingsDto, SettingsTestResult } from '@/lib/api'
@@ -21,8 +21,6 @@ export function LifxSection() {
   const [token, setToken] = useState('')
   const [testResult, setTestResult] = useState<SettingsTestResult | null>(null)
 
-  useEffect(() => { if (data) setToken('') }, [data])
-
   const tokenStored = data?.token === SET
   const isDirty = token !== ''
 
@@ -30,6 +28,8 @@ export function LifxSection() {
     mutationFn: () => api.settings.putGroup<LifxSettingsDto>('lifx', { token }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings', 'lifx'] })
+      // The secret is stored now; the field goes back to showing that it is set.
+      setToken('')
       setTestResult(null)
       toast({ message: 'Settings saved' })
     },

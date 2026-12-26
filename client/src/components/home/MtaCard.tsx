@@ -5,19 +5,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { Accordion } from '@/components/ui/Accordion'
-
-const MTA_LINE_COLORS: Record<string, string> = {
-  '1': '#EE352E', '2': '#EE352E', '3': '#EE352E',
-  '4': '#00933C', '5': '#00933C', '6': '#00933C',
-  '7': '#B933AD',
-  'A': '#0039A6', 'C': '#0039A6', 'E': '#0039A6',
-  'B': '#FF6319', 'D': '#FF6319', 'F': '#FF6319', 'M': '#FF6319',
-  'G': '#6CBE45',
-  'J': '#996633', 'Z': '#996633',
-  'L': '#A7A9AC',
-  'N': '#FCCC0A', 'Q': '#FCCC0A', 'R': '#FCCC0A', 'W': '#FCCC0A',
-  'S': '#808183',
-}
+import { MTA_LINE_COLORS } from '@/lib/mta-lines'
 
 const STATUS_DOT_COLORS: Record<string, string> = {
   green: '#22c55e',

@@ -299,6 +299,8 @@ function RoomBand({
       <div
         id={bandId}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!isOpen}
         aria-labelledby={headingId}
         style={{ display: 'grid', gridTemplateRows: isOpen ? '1fr' : '0fr', overflow: 'hidden', transition: 'grid-template-rows 200ms ease' }}
       >

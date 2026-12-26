@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, AlertTriangle } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -35,22 +35,15 @@ export function SpotifySection() {
     queryFn: () => api.settings.spotifyRedirectUri(),
   })
 
-  const [publicBaseUrl, setPublicBaseUrl] = useState('')
-  const [clientId, setClientId] = useState('')
+  // What the person has typed; null until they edit, so the saved values
+  // show (and stay current if they are refetched meanwhile).
+  const [publicBaseUrlDraft, setPublicBaseUrl] = useState<string | null>(null)
+  const publicBaseUrl = publicBaseUrlDraft ?? redirect?.publicBaseUrl ?? ''
+  const [clientIdDraft, setClientId] = useState<string | null>(null)
+  const clientId = clientIdDraft ?? data?.clientId ?? ''
   const [clientSecret, setClientSecret] = useState('')
   const [testResult, setTestResult] = useState<SettingsTestResult | null>(null)
   const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    if (!redirect) return
-    setPublicBaseUrl(redirect.publicBaseUrl ?? '')
-  }, [redirect])
-
-  useEffect(() => {
-    if (!data) return
-    setClientId(data.clientId ?? '')
-    setClientSecret('')
-  }, [data])
 
   const secretStored = data?.clientSecret === SET
 
@@ -93,6 +86,7 @@ export function SpotifySection() {
       api.settings.setSpotifyPublicBaseUrl(publicBaseUrl === '' ? null : publicBaseUrl),
     onSuccess: (next: SpotifyRedirectUriDto) => {
       queryClient.setQueryData(['settings', 'spotify', 'redirect-uri'], next)
+      setPublicBaseUrl(null)
       queryClient.invalidateQueries({ queryKey: ['settings', 'spotify'] })
       toast({ message: 'Public base URL saved' })
     },
@@ -104,9 +98,11 @@ export function SpotifySection() {
 
   const credsMutation = useMutation({
     mutationFn: () => api.settings.putGroup<SpotifySettingsDto>('spotify', buildCredsBody()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings', 'spotify'] })
-      queryClient.invalidateQueries({ queryKey: ['settings', 'spotify', 'redirect-uri'] })
+    onSuccess: async () => {
+      // Back to showing what is saved, once the saved values are in.
+      await queryClient.invalidateQueries({ queryKey: ['settings', 'spotify'] })
+      setClientId(null)
+      setClientSecret('')
       setTestResult(null)
       toast({ message: 'Credentials saved' })
     },

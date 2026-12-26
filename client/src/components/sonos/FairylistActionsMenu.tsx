@@ -2,6 +2,7 @@ import { useState, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { ListEnd, ListStart, MoreVertical, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useMenuDismiss } from '@/hooks/useMenuDismiss'
 
 // ── FairylistActionsMenu ──────────────────────────────────────────────────────
 // Kebab menu for whole-Fairylist actions: add the entire list to the queue,
@@ -33,6 +34,8 @@ export function FairylistActionsMenu({
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLUListElement>(null)
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), menuBtnRef, menuRef)
 
   const handleOpen = () => {
     if (menuOpen) {
@@ -56,7 +59,6 @@ export function FairylistActionsMenu({
         ref={menuBtnRef}
         type="button"
         onClick={handleOpen}
-        onBlur={() => setTimeout(() => setMenuOpen(false), 150)}
         aria-label={`More options for ${name}`}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
@@ -73,6 +75,7 @@ export function FairylistActionsMenu({
         menuPos &&
         createPortal(
           <ul
+            ref={menuRef}
             role="menu"
             style={{ position: 'fixed', top: menuPos.top, right: menuPos.right }}
             className="z-[200] min-w-[200px] overflow-hidden rounded-xl border border-[var(--border-primary)] bg-[var(--bg-secondary)] py-1 shadow-lg"

@@ -15,6 +15,7 @@ import { PeriodSelector } from '@/components/ui/PeriodSelector'
 import type { Period } from '@/components/ui/PeriodSelector'
 import { useToast } from '@/hooks/useToast'
 import { FairyStripSettings } from '@/components/fairy/FairyStripForm'
+import { useNow } from '@/hooks/useNow'
 
 // ── Source metadata ────────────────────────────────────────────────────────────
 
@@ -252,7 +253,7 @@ function rssiLabel(rssi: number | null): { text: string; color: string } {
 function KasaAtAGlance({ device }: { device: KasaDevice }) {
   const attrs = device.attributes
   const hasEmeter = device.has_emeter
-  const now = new Date()
+  const now = useNow()
   const currentDay = now.getDate()
   const currentMonth = now.getMonth() + 1
   const daysInMonth = new Date(now.getFullYear(), currentMonth, 0).getDate()
