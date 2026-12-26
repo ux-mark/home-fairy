@@ -145,7 +145,7 @@ DEV_ADMIN_PASSWORD=       # Dev only (default fairy-dev-password)
 ```
 
 ### Development server
-Code Fairy starts `npm run dev` with one `PORT` per checkout, and its preview link (`https://<env>.fairy:<host port>`) opens the whole app. When `NODE_ENV` is not `production` the server also, at start (`server/src/lib/dev-setup.ts`):
+Code Fairy starts `npm run dev` with one `PORT` per checkout, and its preview link (`https://<env>.fairy:<host port>`) opens the whole app. `tsx watch` restarts the server for its own files only (`--exclude '../client/**'`): client files hot-reload through Vite, and Vite's temporary config file in `client/node_modules/.vite-temp` would otherwise restart the server over and over. When `NODE_ENV` is not `production` the server also, at start (`server/src/lib/dev-setup.ts`):
 - creates or updates the Better Auth tables (production's were made once with `npx auth migrate`, and are left alone);
 - makes a dev admin when the database has no users at all, from `DEV_ADMIN_*` or the defaults above;
 - trusts sign-in from the page's own address (Origin matching Host or X-Forwarded-Host), besides the fixed list production uses.
