@@ -2044,7 +2044,7 @@ export default function RoomDetailPage() {
                             ) : lights.length > 0 ? (
                               <button
                                 type="button"
-                                onClick={e => { e.stopPropagation(); handleAssignAllInGroup(lights) }}
+                                onClick={() => handleAssignAllInGroup(lights)}
                                 className="flex items-center gap-1 rounded-lg px-2.5 min-h-[36px] text-[11px] font-medium text-fairy-400 transition-colors hover:bg-fairy-500/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
                                 aria-label={`Assign all ${lights.length} from ${groupName}`}
                               >
@@ -2225,7 +2225,7 @@ export default function RoomDetailPage() {
                             devices.length > 0 ? (
                               <button
                                 type="button"
-                                onClick={e => { e.stopPropagation(); handleAssignAllDevicesInType(devices) }}
+                                onClick={() => handleAssignAllDevicesInType(devices)}
                                 className="flex items-center gap-1 rounded-lg px-2.5 min-h-[36px] text-[11px] font-medium text-fairy-400 transition-colors hover:bg-fairy-500/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
                                 aria-label={`Assign all ${devices.length} from ${groupLabel}`}
                               >

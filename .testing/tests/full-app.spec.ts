@@ -778,8 +778,14 @@ test('Form interactions work without crashes', async ({ page }) => {
   await page.goto('/rooms/Living')
   await page.waitForLoadState('networkidle')
 
+  // The timer lives in the collapsed Room Settings section: open it first,
+  // as a person would (a closed section's fields can't be reached)
+  const roomSettings = page.getByRole('button', { name: 'Room Settings', exact: true })
+  await roomSettings.click()
+  await expect(roomSettings).toHaveAttribute('aria-expanded', 'true')
+
   // Find the timer input (type="number" for timer)
-  const timerInput = page.locator('input[type="number"]').first()
+  const timerInput = page.getByRole('region', { name: 'Room Settings' }).locator('input[type="number"]').first()
   if (await timerInput.count() > 0) {
     const originalValue = await timerInput.inputValue()
     await timerInput.fill('42')
