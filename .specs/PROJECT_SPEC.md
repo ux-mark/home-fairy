@@ -79,8 +79,10 @@ home-fairy/
 - Fixtures location: `.testing/fixtures/`
 - Screenshots/traces location: `.testing/results/`
 - Visual regression baselines: `.testing/baselines/`
-- Command: `npx playwright test --config .testing/playwright.config.ts`
-- Smoke command: `npx playwright test --config .testing/playwright.config.ts --grep @smoke`
+- Command: `npm run test:e2e` (from the repo root or `client/`; extra arguments go after `--`, e.g. `npm run test:e2e -- --reporter=list`)
+- Smoke command: `npm run test:e2e -- --grep @smoke`
+- Why a script: the config sits in `.testing/`, outside `client/`, so Node cannot find `@playwright/test` (installed in `client/`) from it; the script points `NODE_PATH` at `client/node_modules`
+- Browser: the Chromium build that `client/`'s `@playwright/test` names (`npx playwright install chromium` from `client/` after moving Playwright)
 - Base URL: `http://localhost:8100` (isolated from production; unmocked API calls go to a dead-port proxy via `VITE_API_PROXY`)
 - Browsers: chromium (Mobile 375x812, Desktop 1280x720)
 
@@ -101,7 +103,7 @@ pm2 restart home-fairy
 pm2 logs home-fairy
 
 # Tests
-npx playwright test --config .testing/playwright.config.ts --reporter=list
+npm run test:e2e -- --reporter=list
 
 # Type checking
 cd client && npx tsc --noEmit
@@ -248,6 +250,6 @@ Every device type has a dedicated detail route. Links to devices must use the co
 Repository: https://github.com/ux-mark/home-fairy
 
 ## Known Constraints
-- @playwright/test is installed in `client/` (run playwright commands from `client/` or ensure the binary is accessible)
+- @playwright/test is installed in `client/`: run the E2E suite with `npm run test:e2e`, which lets the config in `.testing/` find it
 - SQLite database is local-only — no replication
 - Authentication via Better Auth (email/password, admin plugin, 30-day sessions)

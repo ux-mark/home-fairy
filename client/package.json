@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint --report-unused-disable-directives-severity=warn",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:e2e": "NODE_PATH=\"$PWD/node_modules\" playwright test --config ../.testing/playwright.config.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
