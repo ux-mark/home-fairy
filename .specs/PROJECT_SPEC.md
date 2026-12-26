@@ -225,6 +225,8 @@ Every device type has a dedicated detail route. Links to devices must use the co
 - Repo location: ~/home-fairy
 - Login shell: fish (`~/.config/fish/config.fish`). Remote commands that need bash say `bash -s` or `bash -c`. The ssh-agent starts only in interactive sessions, so scripted ones print nothing extra.
 - Node: 24.22.3 or later, the floor the server's dependencies set (`engines` in `server/package.json`; `deploy-to-pi.sh` stops before installing on anything older). 26 matches the development container and the server's Node types.
+- npm: 11.19.0 or later (`engines.npm` in `server/package.json`), the first npm that reads `allowScripts` (see **Installing better-sqlite3** below). `deploy-to-pi.sh` stops before installing on anything older, and so does a Release's preflight, before main moves.
+- Database driver: after the install, and before anything is built or PM2 reloads, `deploy-to-pi.sh` opens an in-memory database with better-sqlite3 and prints the SQLite version. If that fails it stops, so the running server carries on with the driver it already has loaded; its `node_modules` hold the new install, though, so go back with `deploy-to-pi.sh --ref <the commit before>` before anything restarts it.
 - Process manager: PM2 (ecosystem.config.cjs)
 - Database: ~/home-fairy/server/data/thefairies.sqlite
 - External access: Cloudflare tunnel → home.thefairies.ie
@@ -237,7 +239,7 @@ Every device type has a dedicated detail route. Links to devices must use the co
 - **From the owner's Mac** with no `FAIRY_SSH_KEY` set: his own ssh setup, to `queen@192.168.10.201`, as before; `PI_HOST=user@address` sends it to another Pi (e.g. `PI_HOST=bog-witch@home-fairy.local bash deploy-to-pi.sh`). A Release ignores `PI_HOST`.
 - **PM2:** `ecosystem.config.cjs` runs `home-fairy` and `kasa-sidecar` from the checkout, so the same file serves every Pi. A deploy deletes the retired `sonos-http-api` app from PM2 if it is still there.
 - **Release** (`.fairy-release.json`, every phase `node scripts/pi-release.mjs --target 192.168.10.201 --phase <name>`):
-  - preflight: the run's key is present and for 192.168.10.201; dev is still the release; main only moves forward; the Pi answers; its Node meets the release's floor; the C++ toolchain is reported; no local edits or unknown commits on the Pi.
+  - preflight: the run's key is present and for 192.168.10.201; dev is still the release; main only moves forward; the Pi answers; its Node and npm meet the release's floors; the C++ toolchain is reported; no local edits or unknown commits on the Pi.
   - rollback_point: tags what the Pi runs (`release-before-…`) and prints the `deploy-to-pi.sh --ref` command that goes back to it.
   - promote: main fast-forwards to the release commit.
   - snapshot: a consistent copy of the Pi's database in `~/home-fairy/server/data/backups/` (last 5 kept), made and counted with Python's own `sqlite3`, never the app's better-sqlite3 (its native build may not load mid-release, e.g. after a Node upgrade). The copy is checked (`quick_check`) and saved as one plain file, then copied down to the environment's release backups, with row counts. A backup that fails stops the phase.
@@ -253,3 +255,11 @@ Repository: https://github.com/ux-mark/home-fairy
 - @playwright/test is installed in `client/`: run the E2E suite with `npm run test:e2e`, which lets the config in `.testing/` find it
 - SQLite database is local-only — no replication
 - Authentication via Better Auth (email/password, admin plugin, 30-day sessions)
+
+### Installing better-sqlite3
+- **What:** `server/package.json` pins better-sqlite3 to an exact version (13.2.0) and holds `"allowScripts": {"better-sqlite3": false}`.
+- **Why:** 13.0.2 and later ship prebuilt N-API binaries inside the package and have no install script (`"gypfile": false`), so they need no compiler. But an install from the lockfile (`npm ci`, or `npm install` with the lockfile) still runs `node-gyp rebuild` and fails with "not found: make" on a machine with no compiler: the lockfile does not record `gypfile`, so npm invents the build script because a `binding.gyp` is present. That is npm bug [npm/cli#9837](https://github.com/npm/cli/issues/9837) (fixes proposed in npm/cli#10375 and #10061; better-sqlite3's side is WiseLibs/better-sqlite3#1516). `allowScripts` stops npm running that invented script; other packages' scripts (esbuild's) still run.
+- **Needs:** npm 11.19 or later, the first to read `allowScripts`. Older npm ignores it and the install fails as above. `engines.npm` says so, and the deploy guards hold the Pi to it.
+- **When to remove it:** when a clean `npm ci` in a fresh copy of `server/` without it, and with no compiler on `PATH`, installs and `new (require('better-sqlite3'))(':memory:')` opens: npm has then fixed #9837. Remove `allowScripts` and `engines.npm` together; the guards skip a checkout with no npm floor.
+- **No 32-bit linux-arm build:** a Pi running 32-bit Node would compile, and fail without a compiler. The Pi runs linux-arm64 (`deploy-to-pi.sh --check` reports `arch.node`).
+- **Moving it:** exact version, installed with `npm install better-sqlite3@<version> --save-exact --before=<a date at least a week ago>`; the lockfile diff should touch only better-sqlite3's own tree.
