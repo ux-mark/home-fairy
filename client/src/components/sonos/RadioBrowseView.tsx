@@ -1,6 +1,5 @@
-import { useRef } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
-import { useWindowVirtualizer } from '@tanstack/react-virtual'
+import { WindowVirtualList } from '@/components/ui/WindowVirtualList'
 import {
   AlertTriangle,
   Play,
@@ -196,7 +195,6 @@ export function RadioBrowseView({ searchQuery, targetSpeaker, onPick, selectedTi
   const { selectedSpeaker, isTrackActive, isSelectedPlaying } = usePlaybackState()
   const speaker = targetSpeaker ?? selectedSpeaker
   const debouncedQuery = useDebounce(searchQuery.trim(), 300)
-  const parentRef = useRef<HTMLDivElement>(null)
 
   const { data: stations, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['sonos-radio-stations'],
@@ -253,7 +251,6 @@ export function RadioBrowseView({ searchQuery, targetSpeaker, onPick, selectedTi
       isSelectedPlaying={isSelectedPlaying}
       onPick={onPick}
       selectedTitle={selectedTitle}
-      parentRef={parentRef}
     />
   )
 }
@@ -271,7 +268,6 @@ interface VirtualisedStationListProps {
   isSelectedPlaying: boolean
   onPick?: (station: SonosRadioStation) => void
   selectedTitle?: string
-  parentRef: React.RefObject<HTMLDivElement | null>
 }
 
 function VirtualisedStationList({
@@ -281,53 +277,28 @@ function VirtualisedStationList({
   isSelectedPlaying,
   onPick,
   selectedTitle,
-  parentRef,
 }: VirtualisedStationListProps) {
-  const virtualizer = useWindowVirtualizer({
-    count: filtered.length,
-    estimateSize: () => 60,
-    overscan: 6,
-    // scrollMargin ensures absolute positions are relative to the parent's
-    // top in the document, not to the window itself.
-    scrollMargin: parentRef.current?.offsetTop ?? 0,
-    getItemKey: i => filtered[i].uri + ':' + i,
-  })
-
   return (
-    <div
-      ref={parentRef}
-      role="list"
+    <WindowVirtualList
+      items={filtered}
+      estimateSize={60}
+      overscan={6}
+      getKey={(station, i) => station.uri + ':' + i}
       className="-mx-4"
-      style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-    >
-      {virtualizer.getVirtualItems().map(item => {
-        const station = filtered[item.index]
+      rowRole="listitem"
+      renderItem={station => {
         const isActive = isTrackActive(station.uri, station.title)
         return (
-          <div
-            key={item.key}
-            role="listitem"
-            data-index={item.index}
-            ref={virtualizer.measureElement}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
-            }}
-          >
-            <StationRow
-              station={station}
-              speaker={speaker}
-              isActive={isActive}
-              isPlaying={isActive && isSelectedPlaying}
-              onPick={onPick}
-              selectedTitle={selectedTitle}
-            />
-          </div>
+          <StationRow
+            station={station}
+            speaker={speaker}
+            isActive={isActive}
+            isPlaying={isActive && isSelectedPlaying}
+            onPick={onPick}
+            selectedTitle={selectedTitle}
+          />
         )
-      })}
-    </div>
+      }}
+    />
   )
 }

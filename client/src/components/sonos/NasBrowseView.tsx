@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useWindowVirtualizer } from '@tanstack/react-virtual'
+import { WindowVirtualList } from '@/components/ui/WindowVirtualList'
 import {
   AlertTriangle,
   ChevronDown,
@@ -547,42 +547,16 @@ function VirtualisedArtistList({
   onSelect: (name: string) => void
   showCountry: boolean
 }) {
-  const parentRef = useRef<HTMLDivElement>(null)
-  const virtualizer = useWindowVirtualizer({
-    count: artists.length,
-    estimateSize: () => 64,
-    overscan: 8,
-    scrollMargin: parentRef.current?.offsetTop ?? 0,
-    getItemKey: i => artists[i].name,
-  })
   return (
-    <div
-      ref={parentRef}
-      role="list"
+    <WindowVirtualList
+      items={artists}
+      estimateSize={64}
+      overscan={8}
+      getKey={artist => artist.name}
       className="-mx-4"
-      style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-    >
-      {virtualizer.getVirtualItems().map(item => {
-        const artist = artists[item.index]
-        return (
-          <div
-            key={item.key}
-            role="listitem"
-            data-index={item.index}
-            ref={virtualizer.measureElement}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
-            }}
-          >
-            <NasArtistRow artist={artist} onSelect={onSelect} showCountry={showCountry} />
-          </div>
-        )
-      })}
-    </div>
+      rowRole="listitem"
+      renderItem={artist => <NasArtistRow artist={artist} onSelect={onSelect} showCountry={showCountry} />}
+    />
   )
 }
 
@@ -812,52 +786,27 @@ function VirtualisedAlbumList({
   onDrillIntoAlbum?: (album: SonosGenreAlbum) => void
   selectedObjectId?: string
 }) {
-  const parentRef = useRef<HTMLDivElement>(null)
   // NasAlbumRow → MusicListItem; the row height is 48px artwork + 20px
-  // vertical padding ≈ 68px. measureElement on each rendered child will
-  // refine the actual height as items come into view.
-  const virtualizer = useWindowVirtualizer({
-    count: albums.length,
-    estimateSize: () => 68,
-    overscan: 8,
-    scrollMargin: parentRef.current?.offsetTop ?? 0,
-    getItemKey: i => albums[i].objectId,
-  })
+  // vertical padding ≈ 68px, refined as each row renders.
   return (
-    <div
-      ref={parentRef}
-      role="list"
+    <WindowVirtualList
+      items={albums}
+      estimateSize={68}
+      overscan={8}
+      getKey={album => album.objectId}
       className="-mx-4"
-      style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-    >
-      {virtualizer.getVirtualItems().map(item => {
-        const album = albums[item.index]
-        return (
-          <div
-            key={item.key}
-            data-index={item.index}
-            ref={virtualizer.measureElement}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
-            }}
-          >
-            <NasAlbumRow
-              album={album}
-              onSelect={onSelectAlbum}
-              showCountry={showCountry}
-              speaker={speaker}
-              onDrillDown={onDrillIntoAlbum ? () => onDrillIntoAlbum(album) : undefined}
-              selectedObjectId={selectedObjectId}
-              wrapAs="div"
-            />
-          </div>
-        )
-      })}
-    </div>
+      renderItem={album => (
+        <NasAlbumRow
+          album={album}
+          onSelect={onSelectAlbum}
+          showCountry={showCountry}
+          speaker={speaker}
+          onDrillDown={onDrillIntoAlbum ? () => onDrillIntoAlbum(album) : undefined}
+          selectedObjectId={selectedObjectId}
+          wrapAs="div"
+        />
+      )}
+    />
   )
 }
 
