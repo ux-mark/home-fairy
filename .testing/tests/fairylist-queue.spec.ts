@@ -379,6 +379,37 @@ test('Fairylist kebab "Add to queue" POSTs mode append; "Play next" POSTs mode n
   await page.screenshot({ path: '.testing/results/fairylist-queue-06-whole-list-queue.png', fullPage: true })
 })
 
+// ── 6b. The kebab menu reopens at once, and closes on a tap outside or Escape ─
+
+test('Fairylist kebab menu stays open when reopened straight after a choice; a tap outside or Escape closes it', async ({ page }) => {
+  test.setTimeout(30_000)
+  await mockFavouritesPage(page)
+  await goToFavourites(page)
+
+  const kebab = page.getByRole('button', { name: 'More options for Road Trip' })
+  const menu = page.getByRole('menu')
+
+  // Choose an item, then open the menu again at once: it must stay open
+  // (a close timer left over from the choice used to shut it again)
+  await kebab.click()
+  await menu.getByRole('menuitem', { name: 'Add Road Trip to queue' }).click()
+  await kebab.click()
+  await expect(menu).toBeVisible()
+  await page.waitForTimeout(400)
+  await expect(menu).toBeVisible()
+
+  // A tap somewhere else closes it
+  await page.getByRole('heading', { level: 2 }).first().click()
+  await expect(menu).toBeHidden()
+
+  // Escape closes it and hands focus back to the kebab
+  await kebab.click()
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(kebab).toBeFocused()
+})
+
 // ── 7. Fairylist Play → play endpoint + replaced-queue confirmation ──────────
 
 test('Fairylist Play button POSTs the play endpoint and shows the replaced-queue confirmation', async ({ page }) => {
