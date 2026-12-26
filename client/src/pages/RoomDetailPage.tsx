@@ -308,6 +308,12 @@ function AvailableDeviceRow({
 
 // ── Main page ────────────────────────────────────────────────────────────────
 
+// Device types shown on the Switches tab (sensors have their own)
+const SWITCH_TYPES = ['switch', 'dimmer']
+const OTHER_TYPES = ['twinkly', 'fairy']
+const KASA_TYPES = ['kasa_plug', 'kasa_strip', 'kasa_outlet', 'kasa_switch', 'kasa_dimmer']
+const DEVICE_TYPES = [...SWITCH_TYPES, ...OTHER_TYPES, ...KASA_TYPES]
+
 export default function RoomDetailPage() {
   const { name } = useParams<{ name: string }>()
   const navigate = useNavigate()
@@ -689,9 +695,6 @@ export default function RoomDetailPage() {
   const isKasaDeviceDeactivated = (deviceId: string) => deactivatedSet.has(`kasa:${deviceId}`)
 
   // ── Device (switches/dimmers/twinkly/fairy/kasa) assignment state ─────
-  const SWITCH_TYPES = ['switch', 'dimmer']
-  const OTHER_TYPES = ['twinkly', 'fairy']
-  const KASA_TYPES = ['kasa_plug', 'kasa_strip', 'kasa_outlet', 'kasa_switch', 'kasa_dimmer']
 
   // Devices assigned to THIS room (from API or local pending state)
   const [pendingDeviceAssigns, setPendingDeviceAssigns] = useState<
@@ -728,7 +731,6 @@ export default function RoomDetailPage() {
   }, [apiDevicesForRoom, pendingDeviceAssigns, pendingDeviceUnassigns, pendingDeviceConfigs, name])
 
   // Filter to only device types that belong in the Switches tab (not sensors)
-  const DEVICE_TYPES = [...SWITCH_TYPES, ...OTHER_TYPES, ...KASA_TYPES]
   const filteredDeviceAssignments = useMemo(
     () => effectiveDeviceAssignments.filter(d => DEVICE_TYPES.includes(d.device_type)),
     [effectiveDeviceAssignments],

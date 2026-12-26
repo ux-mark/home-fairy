@@ -2,7 +2,7 @@ import { FilterChip } from '@/components/ui/FilterChip'
 
 export type Period = '24h' | '7d' | '30d' | '90d' | '1y'
 
-export const PERIODS: { value: Period; label: string }[] = [
+const PERIODS: { value: Period; label: string }[] = [
   { value: '24h', label: '1d' },
   { value: '7d', label: '7d' },
   { value: '30d', label: '30d' },

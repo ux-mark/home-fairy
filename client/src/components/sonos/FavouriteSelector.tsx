@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, HardDrive, Music, Music2, Radio as RadioIcon, RotateCcw } from 'lucide-react'
+import { ChevronLeft, ChevronRight, HardDrive, Music, Radio as RadioIcon, RotateCcw } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
@@ -309,13 +309,6 @@ export function FavouriteSelector({
         )}
       </div>
 
-      {/* Selected item indicator — removed, selection shown inline in the list */}
-      {false && value && value !== '__continue__' && (
-        <div className="flex items-center gap-2 rounded-lg border border-fairy-500/30 bg-fairy-500/5 px-3 py-2">
-          <Music2 className="h-3.5 w-3.5 shrink-0 text-fairy-400" />
-          <span className="truncate text-xs text-fairy-400">{value}</span>
-        </div>
-      )}
     </div>
   )
 }

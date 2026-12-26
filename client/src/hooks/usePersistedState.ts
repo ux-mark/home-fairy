@@ -55,7 +55,6 @@ export function usePersistedState<T>(
   // each render — a standard dep array comparison would always fire.
   const lastSerialized = useRef<string>('')
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- serialized comparison handles Set references
   useEffect(() => {
     const serialized = serializeValue(value)
     if (serialized !== lastSerialized.current) {
