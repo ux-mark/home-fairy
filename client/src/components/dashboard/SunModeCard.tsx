@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import type { SunScheduleEntry } from '@/lib/api'
 import { LucideIcon } from '@/components/ui/LucideIcon'
 import { Accordion } from '@/components/ui/Accordion'
+import { useNow } from '@/hooks/useNow'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -187,7 +188,7 @@ export default function SunModeCard({
   open,
   onToggle,
 }: SunModeCardProps) {
-  const now = new Date()
+  const now = useNow()
 
   const { data: system } = useQuery({
     queryKey: ['system', 'current'],

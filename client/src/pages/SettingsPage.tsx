@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { ModesList } from '@/components/modes/ModesList'
 import ModeDetail from '@/components/modes/ModeDetail'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -104,25 +104,20 @@ function GeneralSection() {
   const mutation = useMutation({
     mutationFn: ({ key, value }: { key: string; value: string }) =>
       api.system.setPreference(key, value),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['system', 'preferences'] })
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['system', 'preferences'] })
       toast({ message: 'Preference saved' })
     },
     onError: () => toast({ message: 'Failed to save preference', type: 'error' }),
   })
 
   const tempUnit = prefs?.temp_unit ?? 'C'
-  const [energyRateInput, setEnergyRateInput] = useState(prefs?.energy_rate ?? '')
-  const [currencyInput, setCurrencyInput] = useState(prefs?.currency_symbol ?? '')
-
-  // Sync local state when prefs load/change from server
-  useEffect(() => {
-    setEnergyRateInput(prefs?.energy_rate ?? '')
-  }, [prefs?.energy_rate])
-
-  useEffect(() => {
-    setCurrencyInput(prefs?.currency_symbol ?? '')
-  }, [prefs?.currency_symbol])
+  // What the person has typed; null until they edit, so the saved value
+  // shows, and again once their change is saved and read back.
+  const [energyRateDraft, setEnergyRateInput] = useState<string | null>(null)
+  const [currencyDraft, setCurrencyInput] = useState<string | null>(null)
+  const energyRateInput = energyRateDraft ?? prefs?.energy_rate ?? ''
+  const currencyInput = currencyDraft ?? prefs?.currency_symbol ?? ''
 
   return (
     <Section title="General">
@@ -160,7 +155,10 @@ function GeneralSection() {
           onChange={(e) => setEnergyRateInput(e.target.value)}
           onBlur={(e) => {
             if (e.target.value !== (prefs?.energy_rate ?? '')) {
-              mutation.mutate({ key: 'energy_rate', value: e.target.value })
+              mutation.mutate(
+                { key: 'energy_rate', value: e.target.value },
+                { onSuccess: () => setEnergyRateInput(null) },
+              )
             }
           }}
           className="w-24 rounded-lg border border-[var(--border-secondary)] bg-[var(--bg-secondary)] px-3 py-2 text-right text-sm text-heading focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
@@ -181,7 +179,10 @@ function GeneralSection() {
           onChange={(e) => setCurrencyInput(e.target.value)}
           onBlur={(e) => {
             if (e.target.value !== (prefs?.currency_symbol ?? '')) {
-              mutation.mutate({ key: 'currency_symbol', value: e.target.value })
+              mutation.mutate(
+                { key: 'currency_symbol', value: e.target.value },
+                { onSuccess: () => setCurrencyInput(null) },
+              )
             }
           }}
           className="w-16 rounded-lg border border-[var(--border-secondary)] bg-[var(--bg-secondary)] px-3 py-2 text-center text-sm text-heading focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
@@ -292,7 +293,7 @@ function TimersSection() {
   // there is at least one active timer to count down. Without this gate,
   // every Settings page visit fired a query every second forever, even when
   // there were no timers.
-  const { data: timers } = useQuery({
+  const { data: timers, dataUpdatedAt } = useQuery({
     queryKey: ['system', 'timers'],
     queryFn: api.system.getTimers,
     refetchInterval: q => ((q.state.data?.length ?? 0) > 0 ? 1000 : false),
@@ -316,8 +317,10 @@ function TimersSection() {
     onError: () => toast({ message: 'Failed to cancel timers', type: 'error' }),
   })
 
+  // Counted from when the list was fetched: it is refetched every second
+  // while a timer runs, so this ticks without reading the clock in render.
   const formatRemaining = (startedAt: number, durationMs: number) => {
-    const remaining = Math.max(0, startedAt + durationMs - Date.now())
+    const remaining = Math.max(0, startedAt + durationMs - dataUpdatedAt)
     const secs = Math.ceil(remaining / 1000)
     const mins = Math.floor(secs / 60)
     const s = secs % 60
