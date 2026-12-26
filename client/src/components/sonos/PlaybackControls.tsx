@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SkipBack, Play, Pause, SkipForward, Repeat1, Music, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -39,9 +39,12 @@ export function PlaybackControls({ speaker, state, onInvalidate, showChange = tr
   const isLineSource = state.inputSource === 'tv' || state.inputSource === 'line-in'
   const serverRepeatOne = parseRepeatOne(state.currentPlayMode)
 
-  // Optimistic local state for repeat-one
-  const [repeatOneActive, setRepeatOneActive] = useState(serverRepeatOne)
-  useEffect(() => { setRepeatOneActive(serverRepeatOne) }, [serverRepeatOne])
+  // Repeat-one as the person just set it, shown until the speaker reports a
+  // change (or the request fails); otherwise what the speaker says.
+  const [pendingRepeat, setPendingRepeat] = useState<{ value: boolean; from: boolean } | null>(null)
+  const repeatOneActive = pendingRepeat && pendingRepeat.from === serverRepeatOne
+    ? pendingRepeat.value
+    : serverRepeatOne
 
   const playMutation = useMutation({
     mutationFn: () => api.sonos.play(speaker),
@@ -73,7 +76,7 @@ export function PlaybackControls({ speaker, state, onInvalidate, showChange = tr
         ? api.sonos.repeat(speaker, false, 'off')
         : api.sonos.repeat(speaker, true, 'one'),
     onMutate: () => {
-      setRepeatOneActive(prev => !prev)
+      setPendingRepeat({ value: !repeatOneActive, from: serverRepeatOne })
     },
     onSuccess: () => {
       setTimeout(() => {
@@ -82,7 +85,7 @@ export function PlaybackControls({ speaker, state, onInvalidate, showChange = tr
       onInvalidate()
     },
     onError: () => {
-      setRepeatOneActive(serverRepeatOne)
+      setPendingRepeat(null)
       toast({ message: 'Could not toggle repeat one', type: 'error' })
     },
   })

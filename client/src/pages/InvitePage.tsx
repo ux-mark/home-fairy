@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, type FormEvent } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import { Sparkles, Home } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 
 // ── Welcome messages ────────────────────────────────────────────────────────
@@ -378,31 +379,21 @@ function ResidentSignup({ token, name: inviteName }: { token: string; name: stri
 
 export default function InvitePage() {
   const { token } = useParams<{ token: string }>()
-  const [state, setState] = useState<'loading' | 'invalid' | 'guest' | 'resident'>('loading')
-  const [name, setName] = useState('')
-  const [invalidReason, setInvalidReason] = useState<string | undefined>()
-
-  useEffect(() => {
-    if (!token) {
-      setState('invalid')
-      return
-    }
-
-    api.accessLinks.verify(token).then((result) => {
-      if (!result.valid) {
-        setInvalidReason(result.reason)
-        setState('invalid')
-      } else if (result.mode === 'guest') {
-        setName(result.label ?? 'Friend')
-        setState('guest')
-      } else {
-        setName(result.label ?? 'Friend')
-        setState('resident')
-      }
-    }).catch(() => {
-      setState('invalid')
-    })
-  }, [token])
+  const verify = useQuery({
+    queryKey: ['invite', 'verify', token],
+    queryFn: () => api.accessLinks.verify(token as string),
+    enabled: !!token,
+    retry: false,
+    staleTime: Infinity,
+  })
+  const result = verify.data
+  const state: 'loading' | 'invalid' | 'guest' | 'resident' =
+    !token || verify.isError || (result && !result.valid) ? 'invalid'
+      : !result ? 'loading'
+        : result.mode === 'guest' ? 'guest'
+          : 'resident'
+  const name = result?.label ?? 'Friend'
+  const invalidReason = result && !result.valid ? result.reason : undefined
 
   if (state === 'loading') return <InviteSkeleton />
   if (state === 'invalid') return <InvalidInvite reason={invalidReason} />

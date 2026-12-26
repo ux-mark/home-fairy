@@ -120,17 +120,17 @@ interface ModeCardProps {
 function ModeCard({ mode, isActive, nextTime, onClick }: ModeCardProps) {
   const summary = buildTriggerSummary(mode.triggers)
 
+  // The mode's name is the button and stretches over the card (its ::after),
+  // so a tap anywhere opens the mode; the creator's link sits above it,
+  // beside the button rather than inside it.
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <div
       className={cn(
-        'surface w-full rounded-lg px-4 py-3 text-left transition-colors',
-        'hover:bg-[var(--bg-tertiary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fairy-500',
+        'surface relative w-full rounded-lg px-4 py-3 transition-colors',
+        'hover:bg-[var(--bg-tertiary)]',
         'min-h-[44px]',
         isActive && 'border-l-2 border-fairy-500',
       )}
-      aria-current={isActive ? 'true' : undefined}
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
@@ -140,15 +140,27 @@ function ModeCard({ mode, isActive, nextTime, onClick }: ModeCardProps) {
               className="h-4 w-4 shrink-0 text-fairy-400"
               aria-hidden="true"
             />
-            <span className="text-heading text-sm font-semibold">
+            <button
+              type="button"
+              onClick={onClick}
+              aria-current={isActive ? 'true' : undefined}
+              className={cn(
+                'text-heading text-left text-sm font-semibold focus-visible:outline-none',
+                "after:absolute after:inset-0 after:rounded-lg after:content-['']",
+                'focus-visible:after:ring-2 focus-visible:after:ring-fairy-500',
+              )}
+            >
               {mode.name}
-            </span>
+            </button>
           </div>
           <p className="text-caption mt-0.5 text-xs">{summary}</p>
           {mode.created_by && (
             <p className="mt-0.5 text-[10px] text-caption">
               <span className="inline-flex items-center gap-1">
-                Created by <UserName userId={mode.created_by} name={mode.created_by_name ?? 'Fairy Queen'} />
+                Created by{' '}
+                <span className="relative z-10">
+                  <UserName userId={mode.created_by} name={mode.created_by_name ?? 'Fairy Queen'} />
+                </span>
               </span>
             </p>
           )}
@@ -162,7 +174,7 @@ function ModeCard({ mode, isActive, nextTime, onClick }: ModeCardProps) {
           <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
         </div>
       </div>
-    </button>
+    </div>
   )
 }
 

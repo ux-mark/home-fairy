@@ -520,6 +520,12 @@ test('Room Detail Page shows settings, tabs, and save button', async ({ page }) 
   const lightsContent = page.locator('[data-state="active"][role="tabpanel"]')
   await expect(lightsContent).toBeVisible()
 
+  // A light group's "Assign all" sits beside the group's toggle, not inside
+  // it: no button inside a button anywhere on the page
+  await expect(lightsContent.getByRole('button', { name: 'Assign all 1 from Living' })).toBeVisible()
+  await expect(lightsContent.getByRole('button', { name: 'Living 1', exact: true })).toBeVisible()
+  expect(await page.locator('button button, button a[href], a[href] button').count()).toBe(0)
+
   await page.screenshot({ path: '.testing/results/03-room-detail.png', fullPage: true })
 })
 
@@ -778,8 +784,14 @@ test('Form interactions work without crashes', async ({ page }) => {
   await page.goto('/rooms/Living')
   await page.waitForLoadState('networkidle')
 
+  // The timer lives in the collapsed Room Settings section: open it first,
+  // as a person would (a closed section's fields can't be reached)
+  const roomSettings = page.getByRole('button', { name: 'Room Settings', exact: true })
+  await roomSettings.click()
+  await expect(roomSettings).toHaveAttribute('aria-expanded', 'true')
+
   // Find the timer input (type="number" for timer)
-  const timerInput = page.locator('input[type="number"]').first()
+  const timerInput = page.getByRole('region', { name: 'Room Settings' }).locator('input[type="number"]').first()
   if (await timerInput.count() > 0) {
     const originalValue = await timerInput.inputValue()
     await timerInput.fill('42')

@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { BackLink } from '@/components/ui/BackLink'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Save,
   Eye,
@@ -730,7 +730,9 @@ export default function SceneEditorPage() {
   const [modes, setModes] = useState<string[]>([])
   const [tags, setTags] = useState<string[]>([])
   const [tagInput, setTagInput] = useState('')
-  const [lightStates, setLightStates] = useState<Map<string, LightEditorState>>(
+  // The lights' settings as loaded from the scene or edited; lights in the
+  // scene's rooms that have neither get a default below (lightStates).
+  const [storedLightStates, setLightStates] = useState<Map<string, LightEditorState>>(
     new Map(),
   )
   const [livePreviewLights, setLivePreviewLights] = useState<Set<string>>(
@@ -759,128 +761,112 @@ export default function SceneEditorPage() {
   const [seasonToMonth, setSeasonToMonth] = useState(1)
   const [seasonToDay, setSeasonToDay] = useState(6)
 
-  // Hub devices for rooms
-  const [roomDevices, setRoomDevices] = useState<Map<string, DeviceRoomAssignment[]>>(new Map())
+  // Hub devices for rooms: one query per room in the scene. A room whose
+  // devices cannot be read counts as having none.
+  const roomDeviceQueries = useQueries({
+    queries: sceneRooms.map(room => ({
+      queryKey: ['hubitat', 'room-devices', room.name],
+      queryFn: () => api.hubitat.getDevicesForRoom(room.name).catch((): DeviceRoomAssignment[] => []),
+    })),
+  })
+  const roomDevices = useMemo(() => {
+    const map = new Map<string, DeviceRoomAssignment[]>()
+    sceneRooms.forEach((room, i) => {
+      const devices = roomDeviceQueries[i]?.data
+      if (devices) map.set(room.name, devices)
+    })
+    return map
+  }, [sceneRooms, roomDeviceQueries])
 
-  // Fetch devices when rooms change
-  useEffect(() => {
-    if (sceneRooms.length === 0) {
-      setRoomDevices(new Map())
-      return
+  // Fill the form from the scene once it has loaded. Done while rendering
+  // (React re-renders straight away, before anything is shown), so the form
+  // never paints empty first; `initialized` makes it happen once.
+  if (scene && !initialized) {
+    setInitialized(true)
+    setSceneName(scene.name)
+    setIcon(scene.icon ?? '')
+    const validRooms = (Array.isArray(scene.rooms) ? scene.rooms : []).filter(
+      (r): r is SceneRoom => !!r && typeof r.name === 'string' && r.name.length > 0,
+    )
+    setSceneRooms(validRooms)
+    setModes(Array.isArray(scene.modes) ? scene.modes : [])
+    setTags(Array.isArray(scene.tags) ? scene.tags : [])
+
+    const cmds = Array.isArray(scene.commands) ? scene.commands : []
+
+    // Route device commands
+    setDeviceCommands(
+      cmds.filter(c =>
+        c.type === 'hubitat_device' || c.type === 'twinkly' || c.type === 'fairy_device' || c.type === 'kasa_device',
+      ),
+    )
+
+    // Route settings option commands
+    setAllOffEnabled(cmds.some(c => c.type === 'all_off'))
+
+    const modeCmd = cmds.find(c => c.type === 'mode_update')
+    if (modeCmd) {
+      setModeChangeEnabled(true)
+      setModeChangeTarget(modeCmd.name || '')
     }
 
-    let cancelled = false
-    const fetchDevices = async () => {
-      const newMap = new Map<string, DeviceRoomAssignment[]>()
-      for (const room of sceneRooms) {
-        try {
-          const devices = await api.hubitat.getDevicesForRoom(room.name)
-          if (!cancelled) {
-            newMap.set(room.name, devices)
-          }
-        } catch {
-          if (!cancelled) {
-            newMap.set(room.name, [])
-          }
+    const timerCmd = cmds.find(c => c.type === 'scene_timer')
+    if (timerCmd) {
+      setSceneTimerEnabled(true)
+      setSceneTimerTarget(timerCmd.command || '')
+      setSceneTimerDuration(timerCmd.duration ?? 300)
+    }
+
+    const chainCmd = cmds.find(c => c.type === 'fairy_scene')
+    if (chainCmd) {
+      setChainSceneEnabled(true)
+      setChainSceneTarget(chainCmd.name || '')
+    }
+
+    // Initialize season date range
+    if (scene.active_from && scene.active_to) {
+      setSeasonEnabled(true)
+      const [fm, fd] = scene.active_from.split('-').map(Number)
+      const [tm, td] = scene.active_to.split('-').map(Number)
+      setSeasonFromMonth(fm)
+      setSeasonFromDay(fd)
+      setSeasonToMonth(tm)
+      setSeasonToDay(td)
+    }
+
+    // Build light states from commands
+    const states = new Map<string, LightEditorState>()
+    for (const cmd of cmds) {
+      if (cmd.type === 'lifx_light' && cmd.light_id) {
+        let hue = 0, sat = 0, kelvin = 3500
+        if (cmd.color) {
+          const hueMatch = cmd.color.match(/hue:([\d.]+)/)
+          const satMatch = cmd.color.match(/saturation:([\d.]+)/)
+          const kelvinMatch = cmd.color.match(/kelvin:(\d+)/)
+          if (hueMatch) hue = parseFloat(hueMatch[1])
+          if (satMatch) sat = parseFloat(satMatch[1]) * 100
+          if (kelvinMatch) kelvin = parseInt(kelvinMatch[1])
         }
-      }
-      if (!cancelled) {
-        setRoomDevices(newMap)
+
+        const assignment = allAssignments?.find(a => a.light_id === cmd.light_id)
+
+        states.set(cmd.light_id, {
+          lightId: cmd.light_id,
+          selector: cmd.selector ?? `id:${cmd.light_id}`,
+          label: cmd.name,
+          hasColor: assignment ? Boolean(assignment.has_color) : true,
+          minKelvin: assignment?.min_kelvin ?? 2500,
+          maxKelvin: assignment?.max_kelvin ?? 9000,
+          power: cmd.power ?? 'on',
+          hue,
+          saturation: sat,
+          kelvin,
+          brightness: Math.round((cmd.brightness ?? 1) * 100),
+        })
       }
     }
-    fetchDevices()
-    return () => { cancelled = true }
-  }, [sceneRooms])
-
-  // Initialize state from scene data
-  useEffect(() => {
-    if (scene && !initialized) {
-      setSceneName(scene.name)
-      setIcon(scene.icon ?? '')
-      const validRooms = (Array.isArray(scene.rooms) ? scene.rooms : []).filter(
-        (r): r is SceneRoom => !!r && typeof r.name === 'string' && r.name.length > 0,
-      )
-      setSceneRooms(validRooms)
-      setModes(Array.isArray(scene.modes) ? scene.modes : [])
-      setTags(Array.isArray(scene.tags) ? scene.tags : [])
-
-      const cmds = Array.isArray(scene.commands) ? scene.commands : []
-
-      // Route device commands
-      setDeviceCommands(
-        cmds.filter(c =>
-          c.type === 'hubitat_device' || c.type === 'twinkly' || c.type === 'fairy_device' || c.type === 'kasa_device',
-        ),
-      )
-
-      // Route settings option commands
-      setAllOffEnabled(cmds.some(c => c.type === 'all_off'))
-
-      const modeCmd = cmds.find(c => c.type === 'mode_update')
-      if (modeCmd) {
-        setModeChangeEnabled(true)
-        setModeChangeTarget(modeCmd.name || '')
-      }
-
-      const timerCmd = cmds.find(c => c.type === 'scene_timer')
-      if (timerCmd) {
-        setSceneTimerEnabled(true)
-        setSceneTimerTarget(timerCmd.command || '')
-        setSceneTimerDuration(timerCmd.duration ?? 300)
-      }
-
-      const chainCmd = cmds.find(c => c.type === 'fairy_scene')
-      if (chainCmd) {
-        setChainSceneEnabled(true)
-        setChainSceneTarget(chainCmd.name || '')
-      }
-
-      // Initialize season date range
-      if (scene.active_from && scene.active_to) {
-        setSeasonEnabled(true)
-        const [fm, fd] = scene.active_from.split('-').map(Number)
-        const [tm, td] = scene.active_to.split('-').map(Number)
-        setSeasonFromMonth(fm)
-        setSeasonFromDay(fd)
-        setSeasonToMonth(tm)
-        setSeasonToDay(td)
-      }
-
-      // Build light states from commands
-      const states = new Map<string, LightEditorState>()
-      for (const cmd of cmds) {
-        if (cmd.type === 'lifx_light' && cmd.light_id) {
-          let hue = 0, sat = 0, kelvin = 3500
-          if (cmd.color) {
-            const hueMatch = cmd.color.match(/hue:([\d.]+)/)
-            const satMatch = cmd.color.match(/saturation:([\d.]+)/)
-            const kelvinMatch = cmd.color.match(/kelvin:(\d+)/)
-            if (hueMatch) hue = parseFloat(hueMatch[1])
-            if (satMatch) sat = parseFloat(satMatch[1]) * 100
-            if (kelvinMatch) kelvin = parseInt(kelvinMatch[1])
-          }
-
-          const assignment = allAssignments?.find(a => a.light_id === cmd.light_id)
-
-          states.set(cmd.light_id, {
-            lightId: cmd.light_id,
-            selector: cmd.selector ?? `id:${cmd.light_id}`,
-            label: cmd.name,
-            hasColor: assignment ? Boolean(assignment.has_color) : true,
-            minKelvin: assignment?.min_kelvin ?? 2500,
-            maxKelvin: assignment?.max_kelvin ?? 9000,
-            power: cmd.power ?? 'on',
-            hue,
-            saturation: sat,
-            kelvin,
-            brightness: Math.round((cmd.brightness ?? 1) * 100),
-          })
-        }
-      }
-      setLightStates(states)
-      setInitialized(true)
-    }
-  }, [scene, allAssignments, initialized])
+    setLightStates(states)
+  }
 
   // ── Derived data ─────────────────────────────────────────────────────────
 
@@ -894,37 +880,34 @@ export default function SceneEditorPage() {
     return map
   }, [allAssignments, sceneRooms])
 
-  // Ensure all assigned lights have a state entry
-  useEffect(() => {
-    if (!allAssignments || !allLights) return
-    setLightStates(prev => {
-      const next = new Map(prev)
-      let changed = false
-      for (const room of sceneRooms) {
-        const roomLights = allAssignments.filter(a => a.room_name === room.name)
-        for (const rl of roomLights) {
-          if (!next.has(rl.light_id)) {
-            const live = allLights.find(l => l.id === rl.light_id)
-            next.set(rl.light_id, {
-              lightId: rl.light_id,
-              selector: rl.light_selector || `id:${rl.light_id}`,
-              label: rl.light_label,
-              hasColor: Boolean(rl.has_color),
-              minKelvin: rl.min_kelvin,
-              maxKelvin: rl.max_kelvin,
-              power: live?.power ?? 'on',
-              hue: live?.color.hue ?? 0,
-              saturation: live ? live.color.saturation * 100 : 0,
-              kelvin: live?.color.kelvin ?? 3500,
-              brightness: live ? Math.round(live.brightness * 100) : 100,
-            })
-            changed = true
-          }
-        }
+  // Every light in the scene's rooms has settings: what was loaded or
+  // edited, otherwise what the light is doing now.
+  const lightStates = useMemo(() => {
+    if (!allAssignments || !allLights) return storedLightStates
+    let next: Map<string, LightEditorState> | null = null
+    for (const room of sceneRooms) {
+      const roomLights = allAssignments.filter(a => a.room_name === room.name)
+      for (const rl of roomLights) {
+        if (storedLightStates.has(rl.light_id) || next?.has(rl.light_id)) continue
+        next ??= new Map(storedLightStates)
+        const live = allLights.find(l => l.id === rl.light_id)
+        next.set(rl.light_id, {
+          lightId: rl.light_id,
+          selector: rl.light_selector || `id:${rl.light_id}`,
+          label: rl.light_label,
+          hasColor: Boolean(rl.has_color),
+          minKelvin: rl.min_kelvin,
+          maxKelvin: rl.max_kelvin,
+          power: live?.power ?? 'on',
+          hue: live?.color.hue ?? 0,
+          saturation: live ? live.color.saturation * 100 : 0,
+          kelvin: live?.color.kelvin ?? 3500,
+          brightness: live ? Math.round(live.brightness * 100) : 100,
+        })
       }
-      return changed ? next : prev
-    })
-  }, [sceneRooms, allAssignments, allLights])
+    }
+    return next ?? storedLightStates
+  }, [storedLightStates, sceneRooms, allAssignments, allLights])
 
   // Categorize room devices (filter out "Always Keep On" devices)
   const categorizedDevices = useMemo(() => {
@@ -1155,7 +1138,7 @@ export default function SceneEditorPage() {
     setLightStates(prev => {
       const next = new Map(prev)
       for (const rl of roomLights) {
-        const existing = next.get(rl.light_id)
+        const existing = next.get(rl.light_id) ?? lightStates.get(rl.light_id)
         if (existing) {
           next.set(rl.light_id, {
             ...existing,

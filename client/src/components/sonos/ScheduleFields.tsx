@@ -65,7 +65,7 @@ function timeSummary(start: string | null, end: string | null): string {
   return 'all hours'
 }
 
-export function summariseSchedule(value: ScheduleValue): string {
+function summariseSchedule(value: ScheduleValue): string {
   const noDays = value.daysOfWeek === null
   const noTime = !value.timeStart && !value.timeEnd
   if (noDays && noTime) return 'Always on (no schedule)'

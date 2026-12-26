@@ -172,7 +172,7 @@ describe('spotify-client reads getSpotify() at call time', () => {
   test('getAuthUrl() throws SpotifyApiError 503 when clientId unset', () => {
     store.setSpotify({ clientId: null, clientSecret: 'b', redirectUri: 'https://e/cb', publicBaseUrl: null })
     try {
-      spotifyClient.getAuthUrl()
+      spotifyClient.getAuthUrl('state-1')
       assert.fail('expected throw')
     } catch (err) {
       assert.ok(err instanceof SpotifyApiError, 'expected SpotifyApiError')
@@ -183,9 +183,10 @@ describe('spotify-client reads getSpotify() at call time', () => {
 
   test('getAuthUrl() uses the stored clientId + redirectUri (back-compat)', () => {
     store.setSpotify({ clientId: 'my-id', clientSecret: 'sec', redirectUri: 'https://example/cb', publicBaseUrl: null })
-    const url = spotifyClient.getAuthUrl()
+    const url = spotifyClient.getAuthUrl('state-2')
     assert.match(url, /client_id=my-id/)
     assert.match(url, /redirect_uri=https%3A%2F%2Fexample%2Fcb/)
+    assert.match(url, /state=state-2/)
   })
 
   test('handleCallback() rejects with 503 when secrets unset', async () => {
@@ -236,7 +237,7 @@ describe('spotify-client reads getSpotify() at call time', () => {
       redirectUri: null,
       publicBaseUrl: 'https://home.example.com',
     })
-    const url = spotifyClient.getAuthUrl()
+    const url = spotifyClient.getAuthUrl('state-3')
     assert.match(url, /redirect_uri=https%3A%2F%2Fhome\.example\.com%2Fapi%2Fspotify%2Fcallback/)
   })
 })

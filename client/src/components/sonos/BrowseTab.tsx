@@ -275,13 +275,11 @@ export function BrowseTab({ targetSpeaker }: BrowseTabProps = {}) {
   // ── Sync URL back to local state when navigating back ────────────────────
   // When user pops back to /sonos/browse?q=countries, the URL changes but
   // localSearch stays stale. Sync it here.
-  useEffect(() => {
-    if (qFromUrl !== localSearch) {
-      setLocalSearch(qFromUrl)
-    }
-    // Only sync on URL-driven changes, not on every local keystroke
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qFromUrl])
+  const [syncedQ, setSyncedQ] = useState(qFromUrl)
+  if (qFromUrl !== syncedQ) {
+    setSyncedQ(qFromUrl)
+    setLocalSearch(qFromUrl)
+  }
 
   // ── Sync targetSpeaker into global selection ──────────────────────────────
   useEffect(() => {

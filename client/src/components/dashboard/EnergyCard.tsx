@@ -79,18 +79,10 @@ function DeviceRow({ device, maxWatts, anomaly }: DeviceRowProps) {
         anomaly && 'border-l-2 border-l-amber-500 pl-2',
       )}
     >
-      {/* Main device row — clickable to expand trend */}
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={rowId}
-        onClick={() => setExpanded(prev => !prev)}
-        className={cn(
-          'flex w-full items-start gap-3 py-1.5 text-left',
-          'rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
-          'min-h-[44px]',
-        )}
-      >
+      {/* Main device row — tapping anywhere expands the trend: the toggle
+          stretches over the row (its ::after) and the device's name is a link
+          above it, beside the button rather than inside it. */}
+      <div className="relative flex w-full items-start gap-3 py-1.5 min-h-[44px]">
         {/* On/off indicator — paired with text label so colour is not the sole signal */}
         <span
           aria-label={isOn ? 'On' : 'Off'}
@@ -106,8 +98,7 @@ function DeviceRow({ device, maxWatts, anomaly }: DeviceRowProps) {
           <p className="text-sm font-medium leading-snug">
             <Link
               to={deviceDetailPath(device.id, device.source)}
-              className="text-fairy-400 hover:underline"
-              onClick={e => e.stopPropagation()}
+              className="relative z-10 text-fairy-400 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
             >
               {device.label}
             </Link>
@@ -124,9 +115,20 @@ function DeviceRow({ device, maxWatts, anomaly }: DeviceRowProps) {
           )}
         </div>
 
-        {/* Power value + expand chevron */}
-        <div className="shrink-0 text-right">
-          <div className="flex items-center gap-1.5">
+        {/* Power value + expand chevron: the toggle */}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={rowId}
+          onClick={() => setExpanded(prev => !prev)}
+          className={cn(
+            'shrink-0 text-right focus-visible:outline-none',
+            "after:absolute after:inset-0 after:rounded after:content-['']",
+            'focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-fairy-500',
+          )}
+        >
+          <span className="sr-only">Power trend for {device.label}: </span>
+          <span className="flex items-center gap-1.5">
             <span className={cn('text-sm font-semibold tabular-nums', intensityClass)}>
               {device.power.toFixed(1)} W
             </span>
@@ -142,15 +144,17 @@ function DeviceRow({ device, maxWatts, anomaly }: DeviceRowProps) {
               )}
               aria-hidden="true"
             />
-          </div>
+          </span>
           <span className="sr-only"> watts, device is {isOn ? 'on' : 'off'}</span>
-        </div>
-      </button>
+        </button>
+      </div>
 
       {/* Inline trend chart — rendered only when expanded */}
       <div
         id={rowId}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!expanded}
         aria-label={`Power trend for ${device.label}`}
         style={{
           display: 'grid',
@@ -279,6 +283,8 @@ function RankingTable({ title, id, children }: RankingTableProps) {
       <div
         id={id}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!isOpen}
         aria-labelledby={headingId}
         style={{
           display: 'grid',
@@ -549,6 +555,8 @@ function DeviceBand({
       <div
         id={bandId}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!isOpen}
         aria-labelledby={headingId}
         style={{ display: 'grid', gridTemplateRows: isOpen ? '1fr' : '0fr', overflow: 'hidden', transition: 'grid-template-rows 200ms ease' }}
       >

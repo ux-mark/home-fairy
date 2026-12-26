@@ -35,28 +35,40 @@ export function Accordion({
 
   return (
     <div className={card ? 'card rounded-xl border' : undefined}>
-      <button
-        id={headingId}
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={onToggle}
+      {/* The toggle stretches over the whole header (its ::after), so the
+          header still opens from anywhere, while a button in `trailing` sits
+          beside it rather than inside it: no button inside a button. */}
+      <div
         className={cn(
-          'flex w-full min-h-[44px] items-center gap-3 px-4 py-3 text-left transition-colors',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
+          'relative flex w-full min-h-[44px] items-center gap-3 px-4 py-3 transition-colors',
           card && 'rounded-xl hover:bg-white/5',
           !card && !open && 'border-b border-[var(--border-secondary)]',
         )}
       >
-        <span className="inline-flex items-center gap-1.5 text-heading text-sm font-semibold min-w-0 flex-wrap">
+        <button
+          id={headingId}
+          type="button"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={onToggle}
+          className={cn(
+            'inline-flex items-center gap-1.5 text-left text-heading text-sm font-semibold min-w-0 flex-wrap focus-visible:outline-none',
+            "after:absolute after:inset-0 after:content-['']",
+            'focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-fairy-500',
+            card && 'after:rounded-xl',
+          )}
+        >
           {title}
           {count !== undefined && count > 0 && (
             <span className="rounded-full bg-fairy-500/15 px-2 py-0.5 text-[10px] font-bold text-fairy-400">
               {count}
             </span>
           )}
-        </span>
+        </button>
         {trailing && (
-          <span className="ml-auto flex items-center gap-1.5 shrink-0">
+          // Above the stretched toggle; only its own buttons and links take a
+          // tap, so tapping a summary here still opens the section.
+          <span className="relative z-10 ml-auto flex items-center gap-1.5 shrink-0 pointer-events-none [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
             {trailing}
           </span>
         )}
@@ -67,11 +79,13 @@ export function Accordion({
           )}
           aria-hidden="true"
         />
-      </button>
+      </div>
 
       <div
         id={panelId}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!open}
         aria-labelledby={headingId}
         // Folded content stays in the page for the animation, but out of
         // reach of Tab and screen readers until it is opened.

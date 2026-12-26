@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, RefreshCw, AlertTriangle } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -34,16 +34,13 @@ export function HubitatSection() {
     queryFn: () => api.settings.hubitatWebhookUrl(),
   })
 
-  const [baseUrl, setBaseUrl] = useState('')
+  // What the person has typed; null until they edit, so the saved address
+  // shows (and stays current if the settings are refetched meanwhile).
+  const [baseUrlDraft, setBaseUrl] = useState<string | null>(null)
+  const baseUrl = baseUrlDraft ?? data?.baseUrl ?? ''
   const [token, setToken] = useState('')
   const [testResult, setTestResult] = useState<SettingsTestResult | null>(null)
   const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    if (!data) return
-    setBaseUrl(data.baseUrl ?? '')
-    setToken('')
-  }, [data])
 
   const tokenStored = data?.token === SET
 
@@ -74,8 +71,11 @@ export function HubitatSection() {
 
   const saveMutation = useMutation({
     mutationFn: () => api.settings.putGroup<HubitatSettingsDto>('hubitat', buildBody()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings', 'hubitat'] })
+    onSuccess: async () => {
+      // Back to showing what is saved, once the saved values are in.
+      await queryClient.invalidateQueries({ queryKey: ['settings', 'hubitat'] })
+      setBaseUrl(null)
+      setToken('')
       setTestResult(null)
       toast({ message: 'Settings saved' })
     },

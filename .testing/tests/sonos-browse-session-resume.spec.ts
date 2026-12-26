@@ -62,6 +62,34 @@ async function mockBrowseBackends(page: Page) {
   )
 }
 
+// The playlist screen reads its name from /metadata and its rows from /tracks
+async function mockSundayChillPlaylist(page: Page) {
+  await page.route('**/api/spotify/playlists/abc123/metadata', route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        playlist_id: 'abc123',
+        uri: 'spotify:playlist:abc123',
+        name: 'Sunday Chill',
+        image_url: null,
+        owner_display_name: null,
+        owner_id: null,
+        track_total: 0,
+        is_editorial: false,
+        via: 'api',
+      }),
+    }),
+  )
+  await page.route('**/api/spotify/playlists/abc123/tracks**', route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [], total: 0, next: null }),
+    }),
+  )
+}
+
 // ── Source filter resume ─────────────────────────────────────────────────────
 
 test('Clicking Browse after leaving resumes the same source filter', async ({ page }) => {
@@ -150,19 +178,7 @@ test('Clicking Browse resumes the deepest visited browse URL', async ({ page }) 
   await mockSession(page)
   await mockBrowseBackends(page)
 
-  // Mock the Spotify playlist endpoint so the deep page renders something valid
-  await page.route('**/api/spotify/playlists/abc123', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        id: 'abc123',
-        name: 'Sunday Chill',
-        images: [],
-        tracks: { items: [] },
-      }),
-    }),
-  )
+  await mockSundayChillPlaylist(page)
 
   const browse = new SonosBrowsePage(page)
 
@@ -197,18 +213,7 @@ test('Back from a resumed Browse location skips over Now Playing @smoke', async 
   await mockSession(page)
   await mockBrowseBackends(page)
 
-  await page.route('**/api/spotify/playlists/abc123', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        id: 'abc123',
-        name: 'Sunday Chill',
-        images: [],
-        tracks: { items: [] },
-      }),
-    }),
-  )
+  await mockSundayChillPlaylist(page)
 
   const browse = new SonosBrowsePage(page)
 
@@ -228,6 +233,9 @@ test('Back from a resumed Browse location skips over Now Playing @smoke', async 
   // Resume via the Browse nav link — we land back in the playlist
   await browse.navLink('Browse').click()
   await expect(page).toHaveURL(/\/sonos\/browse\/spotify\/playlist\/abc123/, { timeout: 10_000 })
+  // The URL changes before the screen does: wait for the playlist itself, as
+  // a person sees it before pressing Back
+  await expect(page.getByRole('heading', { name: 'Sunday Chill' })).toBeVisible()
 
   // Press browser back — we should skip over Playing and land on the prior
   // step of the user's browse session, not on /sonos/playing.
@@ -279,6 +287,9 @@ test('Back from a Change-music resume restores source and mode at the library', 
   // Browse nav (same logic via handleBrowseNavClick).
   await browse.navLink('Browse').click()
   await expect(page).toHaveURL(/\/sonos\/browse\/nas\/album\//, { timeout: 10_000 })
+  // The URL changes before the screen does: wait for the album itself, as a
+  // person sees it before pressing Back
+  await expect(page.getByRole('heading', { name: 'Some Album' })).toBeVisible()
 
   // Press Back — land on the library with NAS + albums mode restored
   await page.goBack()
@@ -329,18 +340,7 @@ test('Back skips Playing even when Playing ended up in history via a push', asyn
   await mockSession(page)
   await mockBrowseBackends(page)
 
-  await page.route('**/api/spotify/playlists/abc123', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        id: 'abc123',
-        name: 'Sunday Chill',
-        images: [],
-        tracks: { items: [] },
-      }),
-    }),
-  )
+  await mockSundayChillPlaylist(page)
 
   const browse = new SonosBrowsePage(page)
 
@@ -375,6 +375,8 @@ test('Back skips Playing even when Playing ended up in history via a push', asyn
   }
 
   await expect(page).toHaveURL(/\/sonos\/browse\/spotify\/playlist\/abc123/, { timeout: 10_000 })
+  // The URL changes before the screen does: wait for the playlist itself
+  await expect(page.getByRole('heading', { name: 'Sunday Chill' })).toBeVisible()
 
   // Press browser back — must NOT land on /sonos/playing even though
   // Playing was pushed into history a moment ago.
@@ -455,6 +457,8 @@ test('Back chain after Home → Change-music traverses album → artist → brow
 
   // Should land on the album page (last visited browse path)
   await expect(page).toHaveURL(/\/sonos\/browse\/spotify\/album\/albumABC/, { timeout: 10_000 })
+  // The URL changes before the screen does: wait for the album screen itself
+  await expect(page.getByRole('button', { name: /^Back to (artist|albums)$/ })).toBeVisible()
 
   // Back × 1 → artist
   await page.goBack()
@@ -470,18 +474,7 @@ test('Change-music pushes rather than replacing — Back does not produce duplic
   await mockSession(page)
   await mockBrowseBackends(page)
 
-  await page.route('**/api/spotify/playlists/abc123', route =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        id: 'abc123',
-        name: 'Sunday Chill',
-        images: [],
-        tracks: { items: [] },
-      }),
-    }),
-  )
+  await mockSundayChillPlaylist(page)
 
   const browse = new SonosBrowsePage(page)
 
@@ -499,6 +492,8 @@ test('Change-music pushes rather than replacing — Back does not produce duplic
   // Change music — should push (not replace) so Back from playlist goes back
   await browse.navLink('Browse').click()
   await expect(page).toHaveURL(/\/sonos\/browse\/spotify\/playlist\/abc123/, { timeout: 10_000 })
+  // The URL changes before the screen does: wait for the playlist itself
+  await expect(page.getByRole('heading', { name: 'Sunday Chill' })).toBeVisible()
 
   // Press Back once — should NOT stay on the same URL (no duplicate-entry trap)
   const urlBefore = page.url()

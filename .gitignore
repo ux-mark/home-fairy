@@ -47,6 +47,7 @@ __pycache__/
 # Testing output (Playwright, Jest, etc.)
 # -----------------------------------------------------------------------------
 .testing/results/
+client/.testing/results/
 .testing/node_modules
 test-results/
 playwright-report/

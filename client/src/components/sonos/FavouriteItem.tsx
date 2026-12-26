@@ -10,6 +10,7 @@ import { AddToSpotifyPlaylistDialog } from './AddToSpotifyPlaylistDialog'
 import { useSwipeGesture } from '@/hooks/useSwipeGesture'
 import { ArtworkImage } from './ArtworkImage'
 import { SourceBadge } from './SourceBadge'
+import { useMenuDismiss } from '@/hooks/useMenuDismiss'
 
 const TRAY_WIDTH = 216
 
@@ -182,6 +183,8 @@ function FavouriteItemImpl({
   const [fairylistOpen, setFairylistOpen] = useState(false)
   const [spotifyPlaylistOpen, setSpotifyPlaylistOpen] = useState(false)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLUListElement>(null)
+  useMenuDismiss(menuOpen, () => setMenuOpen(false), menuBtnRef, menuRef)
   const isSwipeOpen = swipedItemId === item.id
 
   const {
@@ -324,7 +327,6 @@ function FavouriteItemImpl({
                   setMenuOpen(true)
                 }
               }}
-              onBlur={() => setTimeout(() => setMenuOpen(false), 150)}
               className="flex h-11 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:text-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
               aria-label={`More options for ${item.title}`}
               aria-haspopup="menu"
@@ -339,6 +341,7 @@ function FavouriteItemImpl({
 
             {menuOpen && menuPos && createPortal(
               <ul
+                ref={menuRef}
                 role="menu"
                 style={{ position: 'fixed', top: menuPos.top, right: menuPos.right }}
                 className="z-[200] min-w-[160px] overflow-hidden rounded-xl border border-[var(--border-primary)] bg-[var(--bg-secondary)] py-1 shadow-lg"
