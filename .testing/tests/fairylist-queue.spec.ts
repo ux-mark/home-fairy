@@ -398,8 +398,8 @@ test('Fairylist kebab menu stays open when reopened straight after a choice; a t
   await page.waitForTimeout(400)
   await expect(menu).toBeVisible()
 
-  // A tap somewhere else closes it
-  await page.getByRole('heading', { level: 2 }).first().click()
+  // A tap somewhere else (the Home Fairy title, clear of the menu) closes it
+  await page.getByRole('heading', { name: 'Home Fairy', level: 1 }).click()
   await expect(menu).toBeHidden()
 
   // Escape closes it and hands focus back to the kebab
