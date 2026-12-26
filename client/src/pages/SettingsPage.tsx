@@ -495,6 +495,8 @@ function CategoryAccordion({
       <div
         id={panelId}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!isOpen}
         aria-labelledby={headingId}
         className="grid transition-all duration-300"
         style={{ gridTemplateRows: isOpen ? '1fr' : '0fr' }}

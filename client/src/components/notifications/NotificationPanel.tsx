@@ -82,84 +82,72 @@ function NotificationItem({
       role={notification.severity === 'critical' ? 'alert' : 'status'}
       aria-label={`${config.label}: ${notification.title}`}
       className={cn(
-        'relative rounded-lg border-l-4 transition-colors',
+        'relative rounded-lg border-l-4 transition-colors hover:bg-white/5',
         config.borderClass,
         isUnread
           ? 'bg-[var(--bg-secondary)]'
           : 'bg-[var(--bg-primary)] opacity-75',
       )}
     >
-      <button
-        type="button"
-        onClick={() => onNavigate(getNotificationRoute(notification))}
-        className={cn(
-          'w-full text-left p-3 cursor-pointer rounded-lg',
-          'hover:bg-white/5 transition-colors',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
-        )}
-        aria-label={`View ${notification.source_label ?? 'device'} — ${notification.title}`}
-      >
-        <div className="flex items-start gap-2.5">
-          <Icon
-            className={cn('mt-0.5 h-4 w-4 shrink-0', config.iconClass)}
-            aria-hidden="true"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-2">
-              <p className={cn(
-                'text-sm leading-snug',
+      {/* The title is the row's link: its ::after stretches over the whole
+          card, so a tap anywhere opens the device. Dismiss and Mark as read
+          are separate buttons above that layer, never inside another button. */}
+      <div className="flex items-start gap-2.5 p-3">
+        <Icon
+          className={cn('mt-0.5 h-4 w-4 shrink-0', config.iconClass)}
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate(getNotificationRoute(notification))}
+              className={cn(
+                'text-left text-sm leading-snug cursor-pointer',
+                "after:absolute after:inset-0 after:rounded-lg after:content-['']",
+                'focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-fairy-500',
                 isUnread ? 'text-[var(--text-heading)] font-medium' : 'text-[var(--text-body)]',
-              )}>
-                {notification.title}
-              </p>
-              {/* Stop propagation so dismissing doesn't also navigate */}
-              <span
-                role="presentation"
-                onClick={(e) => e.stopPropagation()}
-                className="shrink-0"
-              >
-                <button
-                  type="button"
-                  onClick={() => onDismiss(notification.id)}
-                  aria-label={`Dismiss notification: ${notification.title}`}
-                  className={cn(
-                    'rounded p-1 transition-colors',
-                    'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
-                    'hover:bg-[var(--bg-tertiary)]',
-                  )}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+              )}
+              aria-label={`View ${notification.source_label ?? 'device'} — ${notification.title}`}
+            >
+              {notification.title}
+            </button>
+            <button
+              type="button"
+              onClick={() => onDismiss(notification.id)}
+              aria-label={`Dismiss notification: ${notification.title}`}
+              className={cn(
+                'relative z-10 shrink-0 rounded p-1 transition-colors',
+                'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+                'hover:bg-[var(--bg-tertiary)]',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500',
+              )}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <p className="mt-0.5 text-xs leading-snug text-[var(--text-muted)]">
+            {notification.message}
+          </p>
+          <div className="mt-1.5 flex items-center gap-2 text-[10px] text-[var(--text-muted)]">
+            <span>{timeAgo(notification.last_occurred_at)}</span>
+            {notification.occurrence_count > 1 && (
+              <span className="rounded-full bg-[var(--bg-tertiary)] px-1.5 py-0.5">
+                {notification.occurrence_count} times
               </span>
-            </div>
-            <p className="mt-0.5 text-xs leading-snug text-[var(--text-muted)]">
-              {notification.message}
-            </p>
-            <div className="mt-1.5 flex items-center gap-2 text-[10px] text-[var(--text-muted)]">
-              <span>{timeAgo(notification.last_occurred_at)}</span>
-              {notification.occurrence_count > 1 && (
-                <span className="rounded-full bg-[var(--bg-tertiary)] px-1.5 py-0.5">
-                  {notification.occurrence_count} times
-                </span>
-              )}
-              {isUnread && (
-                <span
-                  role="presentation"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onMarkRead(notification.id)}
-                    className="text-fairy-400 hover:text-fairy-300 transition-colors"
-                  >
-                    Mark as read
-                  </button>
-                </span>
-              )}
-            </div>
+            )}
+            {isUnread && (
+              <button
+                type="button"
+                onClick={() => onMarkRead(notification.id)}
+                className="relative z-10 text-fairy-400 hover:text-fairy-300 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fairy-500"
+              >
+                Mark as read
+              </button>
+            )}
           </div>
         </div>
-      </button>
+      </div>
     </li>
   )
 }

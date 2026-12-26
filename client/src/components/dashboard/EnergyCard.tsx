@@ -151,6 +151,8 @@ function DeviceRow({ device, maxWatts, anomaly }: DeviceRowProps) {
       <div
         id={rowId}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!expanded}
         aria-label={`Power trend for ${device.label}`}
         style={{
           display: 'grid',
@@ -279,6 +281,8 @@ function RankingTable({ title, id, children }: RankingTableProps) {
       <div
         id={id}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!isOpen}
         aria-labelledby={headingId}
         style={{
           display: 'grid',
@@ -549,6 +553,8 @@ function DeviceBand({
       <div
         id={bandId}
         role="region"
+        // Collapsed content stays out of the tab order and the screen reader.
+        inert={!isOpen}
         aria-labelledby={headingId}
         style={{ display: 'grid', gridTemplateRows: isOpen ? '1fr' : '0fr', overflow: 'hidden', transition: 'grid-template-rows 200ms ease' }}
       >
