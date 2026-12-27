@@ -1,8 +1,9 @@
 // Unit tests for the Pi release phases' logic: node --test scripts/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
-  parseArgs, addressOf, parseCheck, nodeAtLeast, floorFrom, toolchain, appsDown,
+  parseArgs, addressOf, parseCheck, nodeAtLeast, floorFrom, npmFloorFrom, toolchain, appsDown,
   compareCounts, schemaChanges, verifyVerdict, main, Stop, PHASES,
 } from './pi-release.mjs'
 
@@ -98,6 +99,19 @@ test('nodeAtLeast compares major, minor and patch as numbers', () => {
 test('floorFrom reads engines.node, and stops when there is none', () => {
   assert.equal(floorFrom(JSON.stringify({ engines: { node: '>=24.22.3' } })), '24.22.3')
   assert.throws(() => floorFrom('{}'), Stop)
+})
+
+test('npmFloorFrom reads engines.npm, and is empty for a release that names none', () => {
+  assert.equal(npmFloorFrom(JSON.stringify({ engines: { node: '>=24.22.3', npm: '>=11.19.0' } })), '11.19.0')
+  assert.equal(npmFloorFrom(JSON.stringify({ engines: { node: '>=24.22.3' } })), '')
+  assert.equal(npmFloorFrom('{}'), '')
+})
+
+test('the npm floor preflight holds the Pi to: 11.19.0 and later pass, older or missing npm stops', () => {
+  const floor = npmFloorFrom(readFileSync(new URL('../server/package.json', import.meta.url), 'utf8'))
+  assert.equal(floor, '11.19.0')
+  for (const npm of ['11.19.0', '11.21.3', '12.2.3']) assert.equal(nodeAtLeast(npm, floor), true, npm)
+  for (const npm of ['11.18.9', '10.9.2', 'none', '', undefined]) assert.equal(nodeAtLeast(npm, floor), false, String(npm))
 })
 
 test('toolchain names what is missing for a native build', () => {

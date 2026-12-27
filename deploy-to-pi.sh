@@ -155,22 +155,69 @@ if [ -n "$PI_REF" ]; then
   echo "   Now at $(git rev-parse --short HEAD)"
 fi
 
+# at_least <have> <floor>: whether version <have> (x.y.z, a leading v allowed)
+# is <floor> or later.
+at_least() {
+  node -e "
+    const [have, want] = process.argv.slice(1).map(v => v.replace(/^v/, '').split('.').map(Number))
+    if ([...have, ...want].some(Number.isNaN)) process.exit(1)
+    for (let i = 0; i < 3; i++) { if ((have[i] ?? 0) !== (want[i] ?? 0)) process.exit((have[i] ?? 0) > (want[i] ?? 0) ? 0 : 1) }
+  " "$1" "$2"
+}
+
 # The server's dependencies set a Node floor (server/package.json "engines").
 # npm only warns on a mismatch, so stop here rather than deploy a server
 # that installs but fails at run time.
 NODE_FLOOR=$(node -p "require('./server/package.json').engines.node.replace(/^>=/, '')")
-if ! node -e "
-  const want = process.argv[1].split('.').map(Number)
-  const have = process.versions.node.split('.').map(Number)
-  for (let i = 0; i < 3; i++) { if (have[i] !== want[i]) process.exit(have[i] > want[i] ? 0 : 1) }
-" "$NODE_FLOOR"; then
+if ! at_least "$(node -v)" "$NODE_FLOOR"; then
   echo "ERROR: the Pi runs Node $(node -v); home-fairy's server needs Node $NODE_FLOOR or later."
   echo "Upgrade Node on the Pi, then deploy again. Nothing was installed or restarted."
   exit 1
 fi
 
+# And an npm floor ("engines.npm"): npm 11.19 is the first to read
+# "allowScripts", which stops it compiling better-sqlite3 on an install from
+# the lockfile (npm/cli#9837). An older npm would try, and fail half-way
+# through the install on a Pi with no compiler. A checkout that names no npm
+# floor has no allowScripts either, so there is nothing to check.
+NPM_FLOOR=$(node -p "((require('./server/package.json').engines || {}).npm || '').replace(/^>=\s*/, '')")
+NPM_HAVE=$(npm -v 2>/dev/null || echo none)
+if [ -n "$NPM_FLOOR" ] && ! at_least "$NPM_HAVE" "$NPM_FLOOR"; then
+  echo "ERROR: the Pi runs npm $NPM_HAVE; home-fairy's server needs npm $NPM_FLOOR or later,"
+  echo "the first that installs better-sqlite3 without a compiler (its allowScripts setting)."
+  echo "Upgrade npm on the Pi (npm install -g npm@11), then deploy again. Nothing was installed or restarted."
+  exit 1
+fi
+
 echo "Installing Node dependencies..."
 npm run install:all
+
+# Every save goes through better-sqlite3, so it must load before anything is
+# built or reloaded. Opening a database is the test: require() alone does not
+# load the native binary. If it fails, stop here: the build and the PM2 reload
+# are skipped, so the running server carries on with the driver it already
+# has loaded.
+echo ""
+echo "Checking the database driver loads..."
+if ! DRIVER=$(cd server && node -e "
+  try {
+    const Database = require('better-sqlite3')
+    const db = new Database(':memory:')
+    console.log(db.prepare('SELECT sqlite_version() AS v').get().v)
+    db.close()
+  } catch (err) {
+    console.log(err && err.message ? err.message : String(err))
+    process.exit(1)
+  }
+" 2>&1); then
+  echo "ERROR: better-sqlite3 does not load on the Pi after the install:"
+  echo "$DRIVER" | head -n 5 | sed 's/^/   /'
+  echo "Nothing was built or restarted: the running server carries on as it was."
+  echo "Its node_modules now hold this install, though, so go back before anything restarts it:"
+  echo "bash deploy-to-pi.sh --ref <the commit it ran before> (a Release printed it as its Way back)."
+  exit 1
+fi
+echo "   better-sqlite3 loads (SQLite $DRIVER)"
 
 echo ""
 echo "Setting up Kasa sidecar Python environment..."
