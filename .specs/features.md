@@ -74,6 +74,13 @@ Browse all rooms with counts of lights, devices, and sensors. See the current ac
 
 Create a new room via a dialog. Lights and automation can be configured after creation.
 
+### Reorder Rooms
+**Status**: available
+
+Tap **Reorder rooms** under the list to open a sheet from the bottom of the screen, drag each room by its handle, then tap **Done** to save or **Cancel** to leave the order as it was. The Home page's section editor uses the same sheet.
+
+- Keyboard and screen reader: opening the sheet moves focus to Cancel, Tab stays inside it, and Escape closes it. While it is closed it is out of the Tab order and hidden from screen readers (since January 2027; before that, Tab could land on its hidden Cancel and Done buttons).
+
 ---
 
 ## 3. Room Detail
