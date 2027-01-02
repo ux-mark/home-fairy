@@ -86,12 +86,14 @@ export function SortableOverlay({
         onClick={onClose}
       />
 
-      {/* Slide-up panel */}
+      {/* Slide-up panel. It stays in the page while closed so it can slide;
+          inert keeps its buttons out of Tab order and off screen readers then. */}
       <div
         ref={overlayRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        inert={!open}
         className={[
           'fixed inset-x-0 bottom-0 z-50 flex flex-col transition-transform duration-300 ease-out',
           'max-h-[calc(100dvh-4rem)]',
